@@ -1,0 +1,262 @@
+mod common;
+
+use common::{main_display, Sim};
+use pet_core::{
+    classify_gesture, foot_slide_error_px, stride_phase_for_distance, ActionKind, ActivityRange,
+    CursorShape, FullscreenSignal, Gesture, GrabZone, InputEvent, PetConfig, PetSpecies, Point,
+    Rect, ShellRequest,
+};
+
+fn click(sim: &mut Sim, ms: u64) -> bool {
+    sim.input.cursor = sim.center();
+    sim.input.primary_down = true;
+    sim.input.events.push(InputEvent::PrimaryDown);
+    sim.tick(ms);
+    let intercepted = sim.out.input_window_enabled;
+    sim.input.primary_down = false;
+    sim.input.events.push(InputEvent::PrimaryUp);
+    sim.tick(16);
+    intercepted
+}
+
+#[test]
+fn hundred_clicks_while_working_are_never_intercepted() {
+    let mut sim = Sim::new(31, PetConfig::default());
+    sim.input.events.push(InputEvent::KeyActivity);
+    sim.tick(16);
+    let intercepted = (0..100).filter(|_| click(&mut sim, 500)).count();
+    assert_eq!(intercepted, 0);
+    assert!(sim.out.hold.is_none());
+}
+
+fn hovering() -> Sim {
+    let mut sim = Sim::new(32, PetConfig::default());
+    sim.engine.play(ActionKind::Sit);
+    sim.tick(16);
+    sim.input.cursor = sim.center();
+    sim.tick(16);
+    sim
+}
+
+#[test]
+fn hover_dwell_enables_after_400ms() {
+    let mut sim = hovering();
+    sim.tick(380);
+    assert!(!sim.out.input_window_enabled);
+    sim.tick(20);
+    assert!(sim.out.input_window_enabled);
+    assert_eq!(sim.out.cursor_shape, CursorShape::Hand);
+}
+
+#[test]
+fn input_window_never_sticks() {
+    let shift_over_pet = || {
+        let mut sim = hovering();
+        sim.input.events.push(InputEvent::KeyActivity);
+        sim.tick(16);
+        assert!(!sim.out.input_window_enabled);
+        sim.input.shift_down = true;
+        sim.tick(16);
+        assert!(sim.out.input_window_enabled);
+        sim
+    };
+
+    let mut sim = shift_over_pet();
+    sim.input.shift_down = false;
+    sim.tick(16);
+    assert!(!sim.out.input_window_enabled);
+
+    let mut sim = shift_over_pet();
+    sim.input.cursor = Point::new(10.0, 40.0);
+    sim.tick(16);
+    assert!(!sim.out.input_window_enabled);
+
+    let mut sim = shift_over_pet();
+    let mut gone = main_display();
+    gone.display_id = "other".to_string();
+    gone.work_area = Rect::new(0.0, 30.0, 900.0, 600.0);
+    sim.input.displays_changed = Some(vec![gone]);
+    sim.tick(16);
+    assert!(!sim.out.input_window_enabled);
+
+    let mut sim = shift_over_pet();
+    sim.input.fullscreen = Some(FullscreenSignal::Native(true));
+    sim.tick(16);
+    assert!(!sim.out.input_window_enabled && !sim.out.visible);
+
+    let mut sim = shift_over_pet();
+    sim.input.hide = true;
+    sim.tick(16);
+    assert!(!sim.out.input_window_enabled);
+
+    let mut sim = hovering();
+    sim.tick(500);
+    assert!(sim.out.input_window_enabled);
+    sim.input.events.push(InputEvent::KeyActivity);
+    sim.tick(16);
+    assert!(!sim.out.input_window_enabled);
+    assert_eq!(sim.out.cursor_shape, CursorShape::Default);
+
+    let mut sim = Sim::new(32, PetConfig::default());
+    sim.grab(GrabZone::Belly);
+    sim.run(200);
+    assert!(sim.out.input_window_enabled && sim.out.hold.is_some());
+    sim.input.displays_changed = Some(vec![main_display()]);
+    sim.tick(16);
+    assert!(!sim.out.input_window_enabled);
+    assert!(sim.out.hold.is_none());
+    assert!(sim.out.requests.contains(&ShellRequest::ClearStuckHold));
+    sim.run(1_000);
+    assert!(sim.out.hold.is_none());
+}
+
+#[test]
+fn disabled_modifier_override_does_not_bypass_working_state() {
+    let mut sim = Sim::new(
+        32,
+        PetConfig {
+            modifier_override_enabled: false,
+            ..PetConfig::default()
+        },
+    );
+    sim.input.events.push(InputEvent::KeyActivity);
+    sim.input.cursor = sim.center();
+    sim.input.shift_down = true;
+    sim.tick(16);
+    assert!(!sim.out.input_window_enabled);
+}
+
+#[test]
+fn two_pass_through_clicks_nudge_the_pet_away() {
+    for x in [130.0, 750.0, 1_370.0] {
+        let mut sim = Sim::new(33, PetConfig::default());
+        sim.engine.place_at(Point::new(x, 950.0));
+        sim.engine.play(ActionKind::Sit);
+        sim.input.events.push(InputEvent::KeyActivity);
+        sim.tick(16);
+        let before = sim.out.position;
+        click(&mut sim, 200);
+        sim.tick(2_000);
+        assert_eq!(sim.out.position, before);
+        click(&mut sim, 200);
+        sim.run(1_000);
+        let moved = (sim.out.position.x - before.x).abs();
+        assert!(moved >= 240.0, "from {x}: {moved}");
+    }
+}
+
+#[test]
+fn typing_vacates_the_active_window_within_two_seconds() {
+    let active = Rect::new(100.0, 100.0, 1_300.0, 800.0);
+    for start in [
+        Point::new(750.0, 500.0),
+        Point::new(150.0, 880.0),
+        Point::new(1_300.0, 320.0),
+    ] {
+        let mut sim = Sim::new(
+            34,
+            PetConfig {
+                activity_range: ActivityRange::Free,
+                ..PetConfig::default()
+            },
+        );
+        sim.engine.place_at(start);
+        sim.input.active_window = Some(active);
+        let began = sim.input.now_ms;
+        let mut vacated = None;
+        while sim.input.now_ms < began + 30_000 {
+            sim.input.events.push(InputEvent::KeyActivity);
+            sim.tick(16);
+            let p = sim.out.position;
+            let inside = p.x > active.left() + 1.0
+                && p.x < active.right() - 1.0
+                && p.y > active.top() + 1.0
+                && p.y < active.bottom() - 1.0;
+            if !inside {
+                vacated.get_or_insert(sim.input.now_ms - began);
+            } else {
+                assert!(vacated.is_none(), "re-entered at {p:?}");
+            }
+        }
+        assert!(
+            vacated.is_some_and(|ms| ms <= 2_000),
+            "{start:?} {vacated:?}"
+        );
+    }
+}
+
+#[test]
+fn gestures() {
+    assert_eq!(classify_gesture(false, false, 40.0), Gesture::Pet);
+    assert_eq!(classify_gesture(true, true, 5.0), Gesture::Poke);
+    assert_eq!(classify_gesture(true, false, 5.0), Gesture::Pending);
+    assert_eq!(classify_gesture(true, false, 6.5), Gesture::Lift);
+}
+
+#[test]
+fn stride_phase_and_slide_metric_detect_unlocked_animation() {
+    assert_eq!(stride_phase_for_distance(0.0, 44.0), 0.0);
+    assert!((stride_phase_for_distance(66.0, 44.0) - 0.5).abs() < 1e-6);
+    let locked: Vec<(f32, f32)> = (0..500)
+        .map(|i| {
+            (
+                i as f32 * 1.7,
+                stride_phase_for_distance(i as f32 * 1.7, 44.0),
+            )
+        })
+        .collect();
+    assert!(foot_slide_error_px(&locked, 44.0) <= 0.01);
+    let drifting: Vec<(f32, f32)> = (0..500)
+        .map(|i| {
+            (
+                i as f32 * 1.7,
+                stride_phase_for_distance(i as f32 * 1.4, 44.0),
+            )
+        })
+        .collect();
+    assert!(foot_slide_error_px(&drifting, 44.0) > 2.0);
+}
+
+#[test]
+fn walking_running_climbing_keep_feet_planted() {
+    let (mut worst, mut cases) = (0.0f32, 0);
+    for species in [PetSpecies::Cat, PetSpecies::Dog, PetSpecies::Rabbit] {
+        for size in [120.0, 240.0, 320.0] {
+            for action in [ActionKind::Walk, ActionKind::Run, ActionKind::Climb] {
+                for frame in [8, 16, 33] {
+                    let mut sim = Sim::new(
+                        35,
+                        PetConfig {
+                            species,
+                            size_px: size,
+                            ..PetConfig::default()
+                        },
+                    );
+                    sim.engine.place_at(Point::new(400.0, 900.0));
+                    assert!(sim.engine.play(action));
+                    sim.tick(frame);
+                    let mut distance = 0.0;
+                    let mut previous = sim.out.position;
+                    let mut samples = Vec::new();
+                    for _ in 0..(2_000 / frame) {
+                        sim.tick(frame);
+                        if sim.out.action != action {
+                            break;
+                        }
+                        distance += sim.out.position.distance_to(previous);
+                        previous = sim.out.position;
+                        samples.push((distance, sim.out.stride_phase));
+                    }
+                    let stride = species.body_profile(size).stride_px;
+                    let error = foot_slide_error_px(&samples, stride);
+                    assert!(distance > stride * 2.0, "{action:?} {distance}");
+                    assert!(error <= 2.0, "{species:?} {size} {action:?}: {error}");
+                    worst = worst.max(error);
+                    cases += 1;
+                }
+            }
+        }
+    }
+    println!("foot slide: worst {worst:.4}px over {cases} cases");
+    assert_eq!(cases, 81);
+}

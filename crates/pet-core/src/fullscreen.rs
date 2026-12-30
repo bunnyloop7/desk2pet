@@ -63,6 +63,10 @@ impl FullscreenGuard {
         self.hidden
     }
 
+    pub fn timed_hide_until(&self) -> Option<u64> {
+        self.timed_hide.and_then(|hide| hide.until_ms)
+    }
+
     pub fn on_native_fullscreen_changed(&mut self, active: bool) -> Vec<FullscreenAction> {
         self.native = active;
         self.reconcile()

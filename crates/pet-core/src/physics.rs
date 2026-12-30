@@ -1,0 +1,307 @@
+use std::collections::VecDeque;
+
+use serde::{Deserialize, Serialize};
+
+use crate::action::{ActionKind, Facing};
+use crate::config::BodyProfile;
+use crate::geometry::{clamp_to_work_areas, DisplayInfo, Footprint, Point};
+
+pub const HOLD_STEP_S: f32 = 1.0 / 120.0;
+pub const MAX_HOLD_FRAME_S: f32 = 0.05;
+pub const MAX_THROW_PX: f32 = 400.0;
+pub const THROW_SPEED_PX_S: f32 = 600.0;
+const MIN_TARGET_PX: f32 = 24.0;
+const VELOCITY_WINDOW_MS: u64 = 100;
+const MIN_VELOCITY_SPAN_MS: u64 = 8;
+const MAX_CURSOR_SPEED: f32 = 5000.0;
+const MAX_SWING: f32 = 1.0;
+const MAX_LAG: f32 = 1.0;
+const THROW_SECONDS: f32 = 0.3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GrabZone {
+    Scruff,
+    Armpits,
+    Belly,
+    Bottom,
+    Tail,
+}
+
+impl GrabZone {
+    pub fn hold_action(self) -> ActionKind {
+        match self {
+            Self::Scruff => ActionKind::HoldScruff,
+            Self::Armpits => ActionKind::HoldArmpits,
+            Self::Belly => ActionKind::HoldBelly,
+            Self::Bottom | Self::Tail => ActionKind::HoldBottom,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HoldMilestone {
+    Calm,
+    Squirm,
+    Escape,
+    Kick,
+    Wiggle,
+    Purr,
+    Asleep,
+}
+
+pub fn hold_milestone(zone: GrabZone, held_ms: u64) -> HoldMilestone {
+    match zone {
+        GrabZone::Scruff if held_ms >= 6_000 => HoldMilestone::Escape,
+        GrabZone::Scruff if held_ms >= 3_000 => HoldMilestone::Squirm,
+        GrabZone::Armpits if held_ms >= 8_000 => HoldMilestone::Kick,
+        GrabZone::Belly if held_ms >= 8_000 => HoldMilestone::Wiggle,
+        GrabZone::Bottom if held_ms >= 20_000 => HoldMilestone::Asleep,
+        GrabZone::Bottom => HoldMilestone::Purr,
+        _ => HoldMilestone::Calm,
+    }
+}
+
+pub fn hit_test_grab_zone(
+    local_point: Point,
+    pet_size_px: f32,
+    facing: Facing,
+    profile: &BodyProfile,
+) -> GrabZone {
+    let extent = pet_size_px.max(MIN_TARGET_PX * 4.0);
+    let margin = (extent - pet_size_px) / 2.0;
+    let forward = match facing {
+        Facing::Right => local_point.x,
+        Facing::Left => pet_size_px - local_point.x,
+    } + margin;
+    let down = local_point.y + margin;
+    if !(0.0..extent).contains(&forward) || !(0.0..extent).contains(&down) {
+        return GrabZone::Bottom;
+    }
+    let column = extent / 4.0;
+    let zone = if forward < column {
+        GrabZone::Tail
+    } else if forward < column * 2.0 {
+        GrabZone::Bottom
+    } else if forward < column * 3.0 {
+        if down < extent * 0.375 {
+            GrabZone::Bottom
+        } else {
+            GrabZone::Belly
+        }
+    } else if down < extent / 2.0 {
+        GrabZone::Scruff
+    } else {
+        GrabZone::Armpits
+    };
+    if zone != GrabZone::Tail && profile.ungrabbable.contains(&zone) {
+        GrabZone::Armpits
+    } else {
+        zone
+    }
+}
+
+pub fn stride_phase_for_distance(distance_px: f32, stride_px: f32) -> f32 {
+    if stride_px <= 0.0 {
+        return 0.0;
+    }
+    (distance_px / stride_px).rem_euclid(1.0)
+}
+
+pub fn foot_slide_error_px(samples: &[(f32, f32)], stride_px: f32) -> f32 {
+    let mut worst = 0.0f32;
+    let mut planted: Option<(f32, f32, f32)> = None;
+    for &(distance, phase) in samples {
+        let anchor = distance - phase * stride_px;
+        planted = Some(match planted {
+            Some((low, high, previous)) if phase >= previous => {
+                (low.min(anchor), high.max(anchor), phase)
+            }
+            _ => (anchor, anchor, phase),
+        });
+        if let Some((low, high, _)) = planted {
+            worst = worst.max(high - low);
+        }
+    }
+    worst
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct HoldPose {
+    pub position: Point,
+    pub swing_angle: f32,
+    pub stretch: f32,
+    pub width_ratio: f32,
+    pub limb_lag: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Release {
+    pub from: Point,
+    pub landing: Point,
+    pub velocity: Point,
+    pub thrown: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Spring {
+    value: f32,
+    speed: f32,
+}
+
+impl Spring {
+    fn advance(&mut self, target: f32, stiffness: f32, damping: f32, low: f32, high: f32) {
+        self.speed += (stiffness * (target - self.value) - damping * self.speed) * HOLD_STEP_S;
+        self.value += self.speed * HOLD_STEP_S;
+        if !(low..=high).contains(&self.value) {
+            self.value = self.value.clamp(low, high);
+            self.speed = 0.0;
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct HoldPhysics {
+    zone: GrabZone,
+    max_stretch: f32,
+    sag: f32,
+    offset: Point,
+    cursor: Point,
+    last_ms: u64,
+    start_ms: u64,
+    carried_ms: u64,
+    accumulator: f32,
+    swing: Spring,
+    stretch: Spring,
+    lag: Spring,
+    samples: VecDeque<(u64, Point)>,
+}
+
+impl HoldPhysics {
+    pub fn new(
+        zone: GrabZone,
+        profile: &BodyProfile,
+        now_ms: u64,
+        cursor: Point,
+        pet_position: Point,
+    ) -> Self {
+        Self {
+            zone,
+            max_stretch: profile.max_stretch,
+            sag: profile.sag,
+            offset: Point::new(pet_position.x - cursor.x, pet_position.y - cursor.y),
+            cursor,
+            last_ms: now_ms,
+            start_ms: now_ms,
+            carried_ms: 0,
+            accumulator: 0.0,
+            swing: Spring::default(),
+            stretch: Spring {
+                value: 1.0,
+                speed: 0.0,
+            },
+            lag: Spring::default(),
+            samples: VecDeque::from([(now_ms, cursor)]),
+        }
+    }
+
+    pub fn zone(&self) -> GrabZone {
+        self.zone
+    }
+
+    pub fn held_ms(&self) -> u64 {
+        self.last_ms.saturating_sub(self.start_ms) + self.carried_ms
+    }
+
+    pub(crate) fn backdate(&mut self, held_ms: u64) {
+        self.carried_ms = held_ms;
+    }
+
+    pub fn release_velocity(&self) -> Point {
+        let (Some(&(first_ms, first)), Some(&(last_ms, last))) =
+            (self.samples.front(), self.samples.back())
+        else {
+            return Point::default();
+        };
+        let span = last_ms.saturating_sub(first_ms);
+        if span < MIN_VELOCITY_SPAN_MS {
+            return Point::default();
+        }
+        let seconds = span as f32 / 1000.0;
+        let velocity = Point::new((last.x - first.x) / seconds, (last.y - first.y) / seconds);
+        let speed = velocity.x.hypot(velocity.y);
+        let scale = if speed > MAX_CURSOR_SPEED {
+            MAX_CURSOR_SPEED / speed
+        } else {
+            1.0
+        };
+        Point::new(velocity.x * scale, velocity.y * scale)
+    }
+
+    pub fn update(&mut self, now_ms: u64, cursor: Point) -> HoldPose {
+        let elapsed = now_ms.saturating_sub(self.last_ms) as f32 / 1000.0;
+        self.last_ms = self.last_ms.max(now_ms);
+        if cursor.x.is_finite() && cursor.y.is_finite() {
+            self.cursor = cursor;
+        }
+        self.samples.push_back((self.last_ms, self.cursor));
+        while self
+            .samples
+            .front()
+            .is_some_and(|&(then, _)| self.last_ms.saturating_sub(then) > VELOCITY_WINDOW_MS)
+        {
+            self.samples.pop_front();
+        }
+        let velocity = self.release_velocity();
+        let swing = (-velocity.x * 0.0004).clamp(-MAX_SWING, MAX_SWING);
+        let pull = (self.sag * 0.6 - velocity.y * 0.0003).clamp(0.0, 1.0);
+        let stretch = 1.0 + (self.max_stretch - 1.0) * pull;
+        let lag = (-velocity.x * 0.0005).clamp(-MAX_LAG, MAX_LAG);
+        self.accumulator += elapsed.min(MAX_HOLD_FRAME_S);
+        while self.accumulator >= HOLD_STEP_S {
+            self.accumulator -= HOLD_STEP_S;
+            self.swing
+                .advance(swing, 90.0, 8.0 + 6.0 * (1.0 - self.sag), -1.2, 1.2);
+            self.stretch
+                .advance(stretch, 160.0, 14.0, 1.0, self.max_stretch);
+            self.lag.advance(lag, 60.0, 9.0, -MAX_LAG, MAX_LAG);
+        }
+        self.pose()
+    }
+
+    pub fn pose(&self) -> HoldPose {
+        HoldPose {
+            position: Point::new(self.cursor.x + self.offset.x, self.cursor.y + self.offset.y),
+            swing_angle: self.swing.value,
+            stretch: self.stretch.value,
+            width_ratio: 1.0 / self.stretch.value.sqrt(),
+            limb_lag: self.lag.value,
+        }
+    }
+
+    pub fn release(&self, displays: &[DisplayInfo], footprint: Footprint) -> Release {
+        let held = self.pose().position;
+        let clamp =
+            |point| clamp_to_work_areas(displays, point, footprint).map_or(point, |p| p.position);
+        let from = clamp(held);
+        let velocity = self.release_velocity();
+        let thrown = velocity.x.hypot(velocity.y) > THROW_SPEED_PX_S;
+        let (dx, dy) = if thrown {
+            (
+                (velocity.x * THROW_SECONDS).clamp(-MAX_THROW_PX, MAX_THROW_PX),
+                (velocity.y * THROW_SECONDS * 0.5).clamp(-MAX_THROW_PX, MAX_THROW_PX),
+            )
+        } else {
+            (0.0, 0.0)
+        };
+        let mut landing = clamp(Point::new(from.x + dx, from.y + dy));
+        landing.x = landing
+            .x
+            .clamp(from.x - MAX_THROW_PX, from.x + MAX_THROW_PX);
+        Release {
+            from,
+            landing,
+            velocity,
+            thrown,
+        }
+    }
+}
