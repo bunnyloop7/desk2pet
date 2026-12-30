@@ -3,8 +3,8 @@
 [한국어](#한국어) · [English](#english)
 
 > [!NOTE]
-> **설계 단계입니다. 아직 내려받아 쓸 수 있는 앱이 없습니다.**
-> **Design phase. There is no app to download yet.**
+> **개발 진행 중(`work/v0.1.0`)입니다. 웹 놀이터와 데스크톱 코어는 로컬 빌드로 실행할 수 있으며, 배포용 설치 파일은 아직 없습니다.**
+> **Work in progress (`work/v0.1.0`). The web playground and desktop core can be built and run locally; packaged installers are not published yet.**
 
 ## 한국어
 
@@ -32,9 +32,22 @@
 ### 진행 상황
 
 - [x] 설계
-- [ ] M0: Windows와 macOS에서 창 붙이기, 사용량, 부드러움 검증
-- [ ] M1: 웹 놀이터
-- [ ] M2: 데스크톱 v0.1
+- [ ] M0: Windows와 macOS에서 창 붙이기, 사용량, 부드러움 검증 (macOS 실측·크로스OS M0 하네스 구현 완료, Windows 실기기 측정 남음)
+- [x] M1: 웹 놀이터 (`crates/pet-core`, `crates/pet-render`, `crates/pet-ffi` WASM, `apps/web` 구현 및 자동 검증 완료; 체감 승인 대기)
+- [ ] M2: 데스크톱 v0.1 (`apps/desktop` 크로스OS 런타임·네이티브 macOS/Windows 오버레이·트레이·포인터 구현 완료; 설정 창 UI·패키징·Windows 실기기·72시간 계측 남음)
+
+### 로컬 실행
+
+```bash
+# Rust 전체 테스트 (pet-core, pet-render, pet-ffi, pet-platform-probe, pet-desktop)
+cargo test --workspace
+
+# M1 웹 놀이터 (WASM 빌드 포함)
+cd apps/web && npm install && npm run dev
+
+# macOS 네이티브 스모크 테스트 (임시 데이터 폴더, 1초 후 자동 종료)
+cargo run -p pet-desktop -- --smoke-native 1
+```
 
 자세한 내용은 [설계 문서](docs/DESIGN.md)에 있습니다.
 
@@ -64,9 +77,22 @@ Low CPU use and smooth motion: 60 fps or more while moving, no drawing at rest. 
 ### Progress
 
 - [x] Design
-- [ ] M0: verify window attachment, CPU use and smoothness on Windows and macOS
-- [ ] M1: web playground
-- [ ] M2: desktop v0.1
+- [ ] M0: verify window attachment, CPU use and smoothness on Windows and macOS (macOS measurements and cross-OS probe harness implemented; Windows hardware measurements pending)
+- [x] M1: web playground (`crates/pet-core`, `crates/pet-render`, `crates/pet-ffi` WASM, and `apps/web` implemented and verified; feel sign-off pending)
+- [ ] M2: desktop v0.1 (`apps/desktop` cross-OS runtime, native macOS/Windows overlay, tray, and pointer handling implemented; settings UI, packaging, Windows runtime checks, and 72h soak pending)
+
+### Local development
+
+```bash
+# Run all Rust workspace tests
+cargo test --workspace
+
+# Run the M1 WASM web playground
+cd apps/web && npm install && npm run dev
+
+# Run the isolated native desktop smoke check (temp data dir, exits after 1s)
+cargo run -p pet-desktop -- --smoke-native 1
+```
 
 See the [design document](docs/DESIGN.md) (Korean) for details.
 

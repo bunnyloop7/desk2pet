@@ -1,7 +1,7 @@
 # desk2pet 설계
 
 - 작성일: 2026-12-27 (KST)
-- 상태: 설계 완료, M0 진행 중. macOS는 가진 장비로 잴 수 있는 항목을 쟀고(§6.5, §9), Windows 항목과 일부 macOS 항목이 남았다. 제품 코드와 설치 파일은 아직 없다.
+- 상태: M0(macOS 실측 + 크로스OS 하네스)·M1(코어·14부위 렌더러·WASM 웹 놀이터)·M2(크로스OS 데스크톱 호스트·네이티브 macOS/Windows 백엔드) 핵심 구현 완료(`work/v0.1.0`). Windows 실기기 M0/M2 측정, 설정 창 UI·설치 패키징, 제작자 M1/M2 실사용 승인이 남아 있다.
 - 이 문서가 설계의 기준이다. 구현하면서 달라진 결정은 여기에 반영한다.
 
 ## 0. 결론
@@ -19,6 +19,26 @@
 | 비용 | 데스크톱 공개는 0원으로 가능. Android는 한 번 $25, iOS는 연 $99가 필요하다. |
 
 **판단: 조건부 채택.** 조건은 M0 검증(§9) 통과다. 네 플랫폼에서 똑같은 경험은 불가능하다. iOS는 다른 앱 위에 캐릭터를 띄우는 방법을 일반 앱에 주지 않는다.
+
+<!-- DRAFT PROJECT GOALS: cannot relax global safety/5-gate rules -->
+### 0.1 프로젝트 결정 원칙 (`DRAFT`)
+
+1. **낮은 점유율·부드러움 vs 기능·화려함 → 낮은 점유율·부드러움 우선** (§2, §6.4: 움직일 때 60fps+, 쉴 때 0fps, 앱+합성기 1시간 평균 코어 1개의 5% 이하).
+2. **무방해·무권한 vs 부가 기능 → 무방해·무권한 우선** (§2, §7: 기본 클릭 통과, 활성 창 입력 시 자리 비우기, macOS 접근성·화면 기록 권한 미요청, 전역 키보드/마우스 훅 금지).
+3. **결정론적 단일 Rust 코어 vs 플랫폼별 중복 구현 → 단일 Rust 코어 우선** (§5.2: 행동·물리·유인·창 가림 계산은 `pet-core`·`pet-render`에 두고 OS 셸과 웹 놀이터는 얇은 어댑터로 유지).
+4. **Windows ↔ macOS 동등 지원 → 한쪽 OS 생략 금지** (동일 시점에 양 OS 구현·컴파일·검증을 맞추고 물리 장비 제약만 `환경 제한`으로 분리).
+5. **Anti-goals**: 계정·광고·텔레메트리, 레벨·배고픔·연속 출석, 자동 분열, 상시 웹뷰 기반 펫 창, 타사 스크립트 실행.
+
+### 0.2 하위 시스템 성공 지표
+
+| 하위 시스템 | 지표 | 측정 방법 | 기준선 | 목표치 | 회귀 하한선 |
+| --- | --- | --- | --- | --- | --- |
+| `pet-core` | 1주 시뮬레이션 이동 예산·중복률·발 밀림 | `cargo test -p pet-core` | Quiet 4.0% / Normal 7.0% / Active 10.0%, 중복 0, 발 밀림 0.0001px | 예산 이내, 중복 0, 발 밀림 `<=2px` | 예산 초과 0건, 발 밀림 `<=2px` |
+| `pet-core` (유인) | 2–5Hz 흔들기 감지율·오탐률 | `m1_wiggle` (3종 해상도×720회) | 깨어있음 720/720, 잘 때 720/720, 오탐 0/300 | 감지 `>=95%`, 오탐 `0%` | 감지 `>=95%`, 오탐 `0%` |
+| `pet-render` | 200% 배율 320px 그림 보관 메모리 | `render_verification` | 14부위 모드 2.8MB (스프라이트 62MB 초과 시 자동 전환) | `<=32MB` | `<=32MB` |
+| `pet-ffi` (WASM) | 릴리스 `.wasm` 크기·무임포트·메모리 누수 | `cargo build --release --target wasm32-unknown-unknown -p pet-ffi` + `apps/web` `npm test` | 514KB, 외부 import 0, 반복 스텝 메모리 증가 0 | `<=1MB`, 메모리 증가 0 | 메모리 증가 0 |
+| `pet-platform-probe` (macOS) | 단일 창 전체화면 복구 조회 지연 | `pet-platform-probe fullscreen-probe --iterations 50` | 중앙값 `0.090ms`, p95 `0.155ms`, 최대 `0.298ms` | 중앙값 `<0.5ms` | `<0.5ms` |
+| `pet-desktop` (macOS/Windows) | 1시간 평균 앱+합성기 CPU·72시간 연속 메모리 | 실기기 장기 계측(M2) | 미측정(macOS 단위 실측 §6.5, `--smoke-native 1` 8–9프레임 통과) | CPU `<=5%`, 메모리 `<=60MB`, 72시간 증가 `<=5MB` | 미측정 |
 
 ## 1. 제품 정의
 
@@ -735,3 +755,26 @@ M1은 버리는 시제품이 아니다. 같은 코어를 웹으로 빌드하므�
 - 배포: [Microsoft Store 개인 등록 무료](https://blogs.windows.com/windowsdeveloper/2025/09/10/free-developer-registration-for-individual-developers-on-microsoft-store/)
 - 도구: [Rive 요금](https://rive.app/pricing)
 - 고양이 드는 방법: [International Cat Care 목덜미 잡기 반대 캠페인](https://icatcare.org/our-campaigns/pledge-to-go-scruff-free), [Cats Protection 안내](https://www.cats.org.uk/cats-blog/how-to-pick-up-a-cat)
+
+## 13. 누적 계획 레지스트리 (Plan Registry)
+
+| ID | 단계 | 출처 | 상태 | 의존 | 내용 요약 및 검증 기준 |
+| --- | --- | --- | --- | --- | --- |
+| P-01 | M0 | 설계 | 진행중(부분) (`2967993`) | - | macOS 남은 M0 실측·정밀 필터 검증: `pet-platform-probe` 다중 시점 창 목록·가림 절삭·Dock 외곽선·단일 창 조회(`0.090ms` 중앙값)·`SMAppService` plist 생성/검증 완료. 실제 게임·유선 외부 모니터·120Hz 초과·배터리·설치 앱 등록은 장비/패키징 후 확인 남음 |
+| P-02 | M0 | 설계 | 진행중(부분) (`2967993`) | - | Windows M0 검증 하네스(`pet-platform-probe` `EnumWindows`·`DWMWA_CLOAKED`·`DWMWA_EXTENDED_FRAME_BOUNDS`·`SHQueryUserNotificationState`·`SetWindowDisplayAffinity`·`RegisterHotKey`·Task Scheduler XML): macOS에서 Windows MSVC 크로스 컴파일/clippy 통과, 실기기 측정은 Windows PC에서 실행 남음 |
+| P-03 | MVP(M1) | 설계 | 구현완료(`a77302e`) | P-01 | `crates/pet-core` 결정론적 시뮬레이션 코어(25동작·4대 상태·하루 리듬·±15% 성격·움직임 예산·커서 관심도·4부위 들기 1/120s 물리·클릭 통과·인터럽트 150ms 블렌딩·M1 자동 테스트 98건 통과) |
+| P-04 | MVP(M1) | 설계 | 구현완료(`899d269`) | P-03 | `crates/pet-render` 14부위 절차적 고양이 렌더러(25동작·체적 보존 늘어짐·2층 받치는 손·32MB 상한·RGBA 래스터라이저) + `crates/pet-ffi` 통합 WASM(514KB 무임포트)/C ABI(`desk2pet.h`) + `pets/cat/profile.json` |
+| P-05 | MVP(M1) | 설계 | 구현완료(`c7e001a`) | P-04 | `apps/web` WASM 인터랙티브 웹 놀이터(가짜 창 2개·작업표시줄·0fps 휴식 루프·커서 유인·4부위 들기·우클릭 메뉴·`ko`/`en` 키 동등 테스트 9건·헤드리스 시각 검수 통과; 제작자 체감 승인 대기) |
+| P-06 | MVP(M2) | 설계 | 진행중(부분) (`3569eda`, `e479912`, `c254355`) | P-03, P-04 | `apps/desktop` 크로스OS 데스크톱 호스트(원자적 설정/백업, 10분 3회 크래시 루프 차단, 단일 인스턴스 되찾기 IPC, `ko`/`en` 메뉴, macOS `NSPanel`·메뉴바·포인터 드래그·`--smoke-native` 통과, Windows Win32/레이어드·트레이·`SetWinEventHook` 크로스 컴파일/clippy 통과, 크로스OS CI). 남은 항목: 온디맨드 설정 창 UI, 설치 패키징(Homebrew tap/Releases), Windows 실기기 검증, 72시간 연속 실행 |
+| P-07 | 후속(M3) | 설계 | 미구현 | P-06 | v0.2 강아지·토끼 완성, 다중 펫(최대 5마리), 창 아랫변 이동, 창 미는 시늉 |
+| P-08 | 후속(M4) | 설계 | 미구현 | P-06 | v0.3 표준 46장 PNG 그림 묶음 불러오기(스크립트 차단), Windows 바탕화면 아이콘 앉기 |
+| P-09 | 후속(M5~M6) | 설계 | 미구현 | P-06 | Android 떠 있는 펫·라이브 배경화면, iOS 놀이방·위젯 |
+| P-10 | MVP(M1) | 외부보완 | 구현완료(`a77302e`) | P-03 | 화면 대각선 비율 정규화 흔들기(Wiggle) 감지 + 감지 창 튜닝(해상도 3종×2–5Hz 720/720 감지, 오탐 0/300) |
+| P-11 | MVP(M1) | 외부보완 | 구현완료(`c7e001a`) | P-05 | 웹 놀이터 결정론적 물리·들기·던지기 리플레이 및 프레임 스텝 디버거(360프레임 링버퍼·배속·전후 스텝·비트 일치 검증 통과) |
+| P-12 | M0/M2 | 외부보완 | 구현완료(`2967993`) | P-01, P-02 | 1D Z-order 가림(Occlusion) 창 변 절삭 + macOS 무권한 Dock 외곽선 + Windows `DWMWA_CLOAKED` 필터 |
+| P-13 | MVP(M1/M2) | 외부보완 | 구현완료(`a77302e`) | P-03, P-06 | 비활성/클릭 통과 입력 창 고착 방지 상태 불변식 + 논리 가상 데스크톱 좌표 정규화 |
+| P-14 | M0/M2 | 외부보완 | 구현완료(`2967993`, `e479912`) | P-01, P-06 | 메뉴 막대 유지 테두리 없는 전체화면 단일 창 복구(1Hz 단일 창 조회 중앙값 `0.090ms`) + `SMAppService.agent` LaunchAgent plist 생성/검증 |
+
+## 14. 개정 이력
+
+- **2026-12-31 (`work/v0.1.0`)**: 결정 원칙(`DRAFT`), 하위 시스템 성공 지표표, 누적 계획 레지스트리(`P-01`~`P-14`)를 추가하고 M0 하네스(`2967993`)·M1 코어/렌더러/WASM 웹 놀이터(`a77302e`, `899d269`, `c7e001a`)·M2 데스크톱 호스트/네이티브 백엔드/CI(`3569eda`, `e479912`, `c254355`) 구현 결과를 반영.
