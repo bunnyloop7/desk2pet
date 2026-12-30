@@ -167,7 +167,8 @@ mod live {
         let target = capture
             .windows
             .iter()
-            .find(|w| occludes(w) && w.is_regular_app);
+            .find(|w| occludes(w) && w.is_regular_app)
+            .or_else(|| capture.windows.iter().find(|w| w.is_visible));
         Ok(json!({
             "command": "fullscreen-probe",
             "platform": std::env::consts::OS,
