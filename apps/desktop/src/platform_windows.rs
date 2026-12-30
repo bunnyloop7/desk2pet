@@ -41,31 +41,37 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     UnregisterHotKey, LASTINPUTINFO, MOD_NOREPEAT, VK_LBUTTON, VK_RBUTTON, VK_SHIFT,
 };
 use windows_sys::Win32::UI::Shell::{
-    SHAppBarMessage, SHQueryUserNotificationState, ABM_GETSTATE, ABM_GETTASKBARPOS, ABS_AUTOHIDE,
-    APPBARDATA,
+    SHAppBarMessage, SHQueryUserNotificationState, Shell_NotifyIconW, ABM_GETSTATE,
+    ABM_GETTASKBARPOS, ABS_AUTOHIDE, APPBARDATA, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD,
+    NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, GetClassNameW,
-    GetCursorPos, GetForegroundWindow, GetLayeredWindowAttributes, GetSystemMetrics, GetWindow,
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
+    DispatchMessageW, EnumWindows, GetClassNameW, GetCursorPos, GetForegroundWindow,
+    GetLayeredWindowAttributes, GetMenuItemCount, GetMessagePos, GetSystemMetrics, GetWindow,
     GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed,
-    LoadCursorW, MsgWaitForMultipleObjectsEx, PeekMessageW, PostMessageW, RegisterClassExW,
-    SetLayeredWindowAttributes, SetWindowDisplayAffinity, SetWindowPos, ShowWindow,
-    SystemParametersInfoW, TranslateMessage, UpdateLayeredWindow, EDD_GET_DEVICE_INTERFACE_NAME,
-    EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, GW_OWNER, HWND_TOPMOST,
-    IDC_HAND, LWA_ALPHA, MA_NOACTIVATE, MONITORINFOF_PRIMARY, MSG, MWMO_INPUTAVAILABLE,
-    OBJID_WINDOW, PBT_APMRESUMEAUTOMATIC, PM_REMOVE, QS_ALLINPUT, SM_SWAPBUTTON,
-    SPI_GETCLIENTAREAANIMATION, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA,
-    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
-    WM_CAPTURECHANGED, WM_CLOSE, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_POWERBROADCAST, WM_QUIT, WM_RBUTTONUP,
-    WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    LoadCursorW, LoadIconW, MsgWaitForMultipleObjectsEx, PeekMessageW, PostMessageW,
+    RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow, SetLayeredWindowAttributes,
+    SetWindowDisplayAffinity, SetWindowPos, ShowWindow, SystemParametersInfoW, TrackPopupMenuEx,
+    TranslateMessage, UpdateLayeredWindow, EDD_GET_DEVICE_INTERFACE_NAME,
+    EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, GW_OWNER, HMENU,
+    HWND_TOPMOST, IDC_HAND, IDI_APPLICATION, LWA_ALPHA, MA_NOACTIVATE, MF_CHECKED, MF_GRAYED,
+    MF_POPUP, MF_STRING, MONITORINFOF_PRIMARY, MSG, MWMO_INPUTAVAILABLE, OBJID_WINDOW,
+    PBT_APMRESUMEAUTOMATIC, PM_REMOVE, QS_ALLINPUT, SM_SWAPBUTTON, SPI_GETCLIENTAREAANIMATION,
+    SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    ULW_ALPHA, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_HOTKEY,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NULL, WM_POWERBROADCAST,
+    WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 use crate::backend::{
-    CursorSample, HotkeyId, HotkeyRegistrationResult, PlatformBackend, PlatformEnvironment,
-    PlatformEvent,
+    CursorSample, HotkeyId, HotkeyRegistrationResult, MenuAction, PlatformBackend,
+    PlatformEnvironment, PlatformEvent,
 };
+use crate::menu::MenuItem;
+use crate::menu_dispatch::{build_menu, MenuCommands, MenuSink};
 use crate::native::{
     hit_rect, logical_to_physical, picture_rect, premultiply, raster_side, NativeShell, RenderGate,
 };
@@ -81,6 +87,8 @@ const SHELL_CLASSES: [&str; 4] = [
 ];
 const SUMMON_ID: i32 = 1;
 const HIDE_ID: i32 = 2;
+const TRAY_ID: u32 = 1;
+const TRAY_MESSAGE: u32 = WM_APP + 2;
 const INPUT_ALPHA: u8 = 1;
 const INPUT_CLOCK_BASE_MS: u64 = 1 << 40;
 const ENVIRONMENT_TTL: Duration = Duration::from_secs(5);
@@ -98,10 +106,30 @@ struct Signals {
     watched_window: usize,
     watched_moved: bool,
     captured: bool,
+    tray_owner: usize,
+    taskbar_created: u32,
+}
+
+#[derive(Default)]
+struct Menus {
+    tray: Option<HMENU>,
+    pet: Option<HMENU>,
+    commands: MenuCommands,
+}
+
+impl Menus {
+    fn destroy(self) {
+        for menu in [self.tray, self.pet].into_iter().flatten() {
+            unsafe {
+                DestroyMenu(menu);
+            }
+        }
+    }
 }
 
 thread_local! {
     static SIGNALS: RefCell<Signals> = RefCell::default();
+    static MENUS: RefCell<Menus> = RefCell::default();
 }
 
 fn signal(apply: impl FnOnce(&mut Signals)) {
@@ -116,6 +144,108 @@ fn take_capture() -> bool {
     SIGNALS.with(|signals| std::mem::take(&mut signals.borrow_mut().captured))
 }
 
+fn captured() -> bool {
+    SIGNALS.with(|signals| signals.borrow().captured)
+}
+
+fn tray_owner() -> HWND {
+    SIGNALS.with(|signals| signals.borrow().tray_owner) as HWND
+}
+
+fn is_taskbar_restart(window: HWND, message: u32) -> bool {
+    SIGNALS.with(|signals| {
+        let signals = signals.borrow();
+        signals.taskbar_created == message && signals.tray_owner == window as usize
+    })
+}
+
+fn message_point() -> Point {
+    let packed = unsafe { GetMessagePos() };
+    Point::new(
+        f32::from(packed as u16 as i16),
+        f32::from((packed >> 16) as u16 as i16),
+    )
+}
+
+fn tray_data(window: HWND) -> NOTIFYICONDATAW {
+    let mut data: NOTIFYICONDATAW = unsafe { zeroed() };
+    data.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
+    data.hWnd = window;
+    data.uID = TRAY_ID;
+    data
+}
+
+fn add_tray_icon(window: HWND) -> bool {
+    let mut data = tray_data(window);
+    data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    data.uCallbackMessage = TRAY_MESSAGE;
+    data.hIcon = unsafe { LoadIconW(null_mut(), IDI_APPLICATION) };
+    for (slot, unit) in data.szTip.iter_mut().zip(wide("desk2pet")) {
+        *slot = unit;
+    }
+    unsafe { Shell_NotifyIconW(NIM_ADD, &data) != 0 }
+}
+
+// A popup menu only closes on an outside click while its owner is in the foreground, so focus is
+// borrowed for the lifetime of the menu and handed back unless the user moved it elsewhere.
+unsafe fn show_menu(menu: HMENU) {
+    let owner = tray_owner();
+    let previous = GetForegroundWindow();
+    let mut at = POINT { x: 0, y: 0 };
+    GetCursorPos(&mut at);
+    SetForegroundWindow(owner);
+    let chosen = TrackPopupMenuEx(
+        menu,
+        TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+        at.x,
+        at.y,
+        owner,
+        null(),
+    );
+    PostMessageW(owner, WM_NULL, 0, 0);
+    if GetForegroundWindow() == owner && !previous.is_null() {
+        SetForegroundWindow(previous);
+    }
+    if let Some(action) = MENUS.with(|menus| menus.borrow().commands.action(chosen as u32)) {
+        push(PlatformEvent::MenuAction(action));
+    }
+}
+
+struct NativeMenus;
+
+impl NativeMenus {
+    fn append(menu: HMENU, item: &MenuItem, kind: u32, id: usize) -> bool {
+        let mut flags = kind;
+        if item.checked {
+            flags |= MF_CHECKED;
+        }
+        if !item.enabled {
+            flags |= MF_GRAYED;
+        }
+        unsafe { AppendMenuW(menu, flags, id, wide(&item.label).as_ptr()) != 0 }
+    }
+}
+
+impl MenuSink for NativeMenus {
+    type Menu = HMENU;
+
+    fn menu(&mut self) -> HMENU {
+        unsafe { CreatePopupMenu() }
+    }
+
+    fn command(&mut self, menu: &mut HMENU, item: &MenuItem, id: u32) {
+        Self::append(*menu, item, MF_STRING, id as usize);
+    }
+
+    fn submenu(&mut self, menu: &mut HMENU, item: &MenuItem, child: HMENU) {
+        if !Self::append(*menu, item, MF_POPUP, child as usize) {
+            unsafe {
+                DestroyMenu(child);
+            }
+        }
+    }
+}
+
 unsafe extern "system" fn window_proc(
     window: HWND,
     message: u32,
@@ -127,16 +257,35 @@ unsafe extern "system" fn window_proc(
         WM_LBUTTONDOWN => {
             SetCapture(window);
             signal(|signals| signals.captured = true);
-            push(PlatformEvent::Pointer(InputEvent::PrimaryDown));
+            push(PlatformEvent::PointerDown(message_point()));
+        }
+        WM_MOUSEMOVE => {
+            if captured() {
+                push(PlatformEvent::PointerMove(message_point()));
+            }
         }
         WM_LBUTTONUP => {
             if take_capture() {
                 ReleaseCapture();
             }
-            push(PlatformEvent::Pointer(InputEvent::PrimaryUp));
+            push(PlatformEvent::PointerUp(message_point()));
         }
-        WM_RBUTTONUP => push(PlatformEvent::Pointer(InputEvent::SecondaryDown)),
-        WM_MOUSEMOVE | WM_APP => {}
+        WM_RBUTTONUP => {
+            push(PlatformEvent::Pointer(InputEvent::SecondaryDown));
+            if let Some(menu) = MENUS.with(|menus| menus.borrow().pet) {
+                show_menu(menu);
+            }
+        }
+        TRAY_MESSAGE => match lparam as u32 {
+            WM_LBUTTONUP => push(PlatformEvent::MenuAction(MenuAction::SummonPet)),
+            WM_RBUTTONUP => {
+                if let Some(menu) = MENUS.with(|menus| menus.borrow().tray) {
+                    show_menu(menu);
+                }
+            }
+            _ => {}
+        },
+        WM_APP => {}
         WM_CAPTURECHANGED => {
             if take_capture() {
                 push(PlatformEvent::InputLost);
@@ -163,6 +312,9 @@ unsafe extern "system" fn window_proc(
             if wparam != 0 {
                 push(PlatformEvent::QuitRequested);
             }
+        }
+        _ if is_taskbar_restart(window, message) => {
+            add_tray_icon(window);
         }
         _ => return DefWindowProcW(window, message, wparam, lparam),
     }
@@ -362,6 +514,11 @@ impl Layout {
 
     fn convert(&self, rect: Rect) -> Rect {
         physical_to_logical(&rect, &self.physical, &self.logical)
+    }
+
+    fn point(&self, physical: Point) -> Point {
+        let logical = self.convert(Rect::new(physical.x, physical.y, 1.0, 1.0));
+        Point::new(logical.x, logical.y)
     }
 
     fn scale_of(&self, display_id: &str) -> f32 {
@@ -592,6 +749,62 @@ impl Drop for Panel {
     }
 }
 
+struct Tray {
+    window: HWND,
+    added: bool,
+}
+
+impl Tray {
+    fn new(class: &[u16]) -> Result<Self, String> {
+        let window = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                class.as_ptr(),
+                null(),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            )
+        };
+        if window.is_null() {
+            return Err("cannot create the tray window".to_string());
+        }
+        let restarted = unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) };
+        signal(|signals| {
+            signals.tray_owner = window as usize;
+            signals.taskbar_created = restarted;
+        });
+        Ok(Self {
+            window,
+            added: false,
+        })
+    }
+
+    fn add(&mut self) {
+        if !self.added {
+            self.added = add_tray_icon(self.window);
+        }
+    }
+}
+
+impl Drop for Tray {
+    fn drop(&mut self) {
+        signal(|signals| signals.tray_owner = 0);
+        unsafe {
+            if self.added {
+                Shell_NotifyIconW(NIM_DELETE, &tray_data(self.window));
+            }
+            DestroyWindow(self.window);
+        }
+    }
+}
+
 struct Surface {
     context: HDC,
     bitmap: HBITMAP,
@@ -696,6 +909,7 @@ impl Drop for Watched {
 pub struct WindowsBackend {
     picture: Panel,
     input: Panel,
+    tray: Tray,
     surface: Option<Surface>,
     front_hook: HWINEVENTHOOK,
     layout: Layout,
@@ -733,6 +947,7 @@ impl WindowsBackend {
         }
         let picture = Panel::new(&class_name, WS_EX_TRANSPARENT)?;
         let input = Panel::new(&class_name, 0)?;
+        let tray = Tray::new(&class_name)?;
         let front_hook = unsafe {
             SetLayeredWindowAttributes(input.window, 0, INPUT_ALPHA, LWA_ALPHA);
             SetWinEventHook(
@@ -748,6 +963,7 @@ impl WindowsBackend {
         Ok(Self {
             picture,
             input,
+            tray,
             surface: None,
             front_hook,
             announced: layout.displays.clone(),
@@ -873,6 +1089,9 @@ impl Drop for WindowsBackend {
     fn drop(&mut self) {
         self.watched = None;
         self.unregister_hotkeys();
+        MENUS
+            .with(|menus| std::mem::take(&mut *menus.borrow_mut()))
+            .destroy();
         if !self.front_hook.is_null() {
             unsafe {
                 UnhookWinEvent(self.front_hook);
@@ -918,9 +1137,6 @@ impl PlatformBackend for WindowsBackend {
         unsafe {
             let mut point = POINT { x: 0, y: 0 };
             GetCursorPos(&mut point);
-            let logical = self
-                .layout
-                .convert(Rect::new(point.x as f32, point.y as f32, 1.0, 1.0));
             let primary = if GetSystemMetrics(SM_SWAPBUTTON) != 0 {
                 VK_RBUTTON
             } else {
@@ -936,7 +1152,9 @@ impl PlatformBackend for WindowsBackend {
                 0
             };
             CursorSample {
-                pos: Point::new(logical.x, logical.y),
+                pos: self
+                    .layout
+                    .point(Point::new(point.x as f32, point.y as f32)),
                 primary_down: GetAsyncKeyState(i32::from(primary)) < 0,
                 shift_down: GetAsyncKeyState(i32::from(VK_SHIFT)) < 0,
                 last_system_input_ms: (INPUT_CLOCK_BASE_MS
@@ -1021,6 +1239,14 @@ impl PlatformBackend for WindowsBackend {
                     std::mem::take(&mut signals.environment_changed),
                 )
             });
+        for event in &mut events {
+            if let PlatformEvent::PointerDown(at)
+            | PlatformEvent::PointerMove(at)
+            | PlatformEvent::PointerUp(at) = event
+            {
+                *at = self.layout.point(*at);
+            }
+        }
         if environment_changed {
             self.environment = None;
         }
@@ -1100,6 +1326,25 @@ impl PlatformBackend for WindowsBackend {
             sampled: Instant::now(),
         });
     }
+
+    fn sync_menus(&mut self, tray: &[MenuItem], pet_context: &[MenuItem]) {
+        let mut commands = MenuCommands::default();
+        let tray = build_menu(&mut NativeMenus, tray, &mut commands);
+        let pet = build_menu(&mut NativeMenus, pet_context, &mut commands);
+        MENUS
+            .with(|menus| {
+                std::mem::replace(
+                    &mut *menus.borrow_mut(),
+                    Menus {
+                        tray: Some(tray),
+                        pet: Some(pet),
+                        commands,
+                    },
+                )
+            })
+            .destroy();
+        self.tray.add();
+    }
 }
 
 impl NativeShell for WindowsBackend {
@@ -1167,5 +1412,16 @@ impl NativeShell for WindowsBackend {
 
     fn settings_requests(&self) -> u64 {
         self.settings_requests
+    }
+
+    fn menu_entries(&self) -> u64 {
+        MENUS.with(|menus| {
+            let menus = menus.borrow();
+            [menus.tray, menus.pet]
+                .into_iter()
+                .flatten()
+                .map(|menu| unsafe { GetMenuItemCount(menu) }.max(0) as u64)
+                .sum()
+        })
     }
 }

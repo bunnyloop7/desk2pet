@@ -5,13 +5,15 @@ use std::fs;
 
 use common::{mock, seed_settings, window, Rig, TempDir, MINUTE_MS, UNIX_BASE_MS};
 use pet_core::{
-    ActivityRange, FullscreenSignal, InputEvent, Liveliness, PlatformConvention, Point, Rect,
+    ActionKind, ActivityRange, FullscreenSignal, InputEvent, Liveliness, PlatformConvention, Point,
+    Rect,
 };
 use pet_desktop::backend::{HidePreset, HotkeyId, MenuAction, PlatformEnvironment, PlatformEvent};
 use pet_desktop::host::{DesktopHost, HostClock, NoticeKind, Startup};
 use pet_desktop::i18n::{catalog, text, Message};
 use pet_desktop::instance::{AcquireResult, InstanceGuard};
 use pet_desktop::menu::{build_pet_context_menu, build_tray_menu, MenuItem};
+use pet_desktop::menu_dispatch::{build_menu, MenuCommands, MenuSink};
 use pet_desktop::store::{AppSettings, Locale, SettingsStore};
 
 const MAC: PlatformConvention = PlatformConvention::MacOs;
@@ -506,4 +508,376 @@ fn battery_and_reduced_motion_reach_the_engine_without_being_saved() {
     let stored = saved(&dir);
     assert!(!stored.pet.on_battery);
     assert!(!stored.pet.reduced_motion);
+}
+
+#[derive(Debug)]
+enum Entry {
+    Command(u32, MenuItem),
+    Submenu(Vec<Entry>),
+}
+
+struct Recorder;
+
+impl MenuSink for Recorder {
+    type Menu = Vec<Entry>;
+
+    fn menu(&mut self) -> Vec<Entry> {
+        Vec::new()
+    }
+
+    fn command(&mut self, menu: &mut Vec<Entry>, item: &MenuItem, id: u32) {
+        menu.push(Entry::Command(id, item.clone()));
+    }
+
+    fn submenu(&mut self, menu: &mut Vec<Entry>, _item: &MenuItem, child: Vec<Entry>) {
+        menu.push(Entry::Submenu(child));
+    }
+}
+
+fn leaves(entries: &[Entry]) -> Vec<(u32, &MenuItem)> {
+    entries
+        .iter()
+        .flat_map(|entry| match entry {
+            Entry::Command(id, item) => vec![(*id, item)],
+            Entry::Submenu(children) => leaves(children),
+        })
+        .collect()
+}
+
+fn every_menu(platform: PlatformConvention) -> (Vec<MenuItem>, Vec<MenuItem>) {
+    let dir = TempDir::new("menus");
+    let mut rig = Rig::start(&dir, mock(platform));
+    rig.tick(16);
+    rig.menu(MenuAction::TimedHide(HidePreset::Hour1));
+    let tray = rig.host.tray_menu(rig.clock());
+    let context = build_pet_context_menu(rig.host.settings(), Some("Editor"));
+    (tray, context)
+}
+
+#[test]
+fn every_menu_command_id_maps_back_to_its_item() {
+    for platform in [MAC, WINDOWS] {
+        let (tray, context) = every_menu(platform);
+        let mut commands = MenuCommands::default();
+        let native_tray = build_menu(&mut Recorder, &tray, &mut commands);
+        let native_context = build_menu(&mut Recorder, &context, &mut commands);
+        let mut entries = leaves(&native_tray);
+        entries.extend(leaves(&native_context));
+        let expected: Vec<&MenuItem> = flatten(&tray)
+            .into_iter()
+            .chain(flatten(&context))
+            .filter(|item| item.children.is_empty())
+            .collect();
+        assert_eq!(
+            entries.iter().map(|entry| entry.1).collect::<Vec<_>>(),
+            expected
+        );
+        let mut seen = BTreeSet::new();
+        for (id, item) in entries {
+            match &item.action {
+                Some(action) => {
+                    assert!(id > 0 && seen.insert(id), "{id}");
+                    assert_eq!(commands.action(id).as_ref(), Some(action));
+                }
+                None => {
+                    assert_eq!(id, 0);
+                    assert!(!item.enabled);
+                }
+            }
+        }
+        assert_eq!(commands.action(0), None);
+        assert_eq!(commands.action(seen.len() as u32 + 1), None);
+        assert_eq!(commands.action(u32::MAX), None);
+    }
+}
+
+#[test]
+fn every_menu_choice_reaches_the_host() {
+    for platform in [MAC, WINDOWS] {
+        let (tray, context) = every_menu(platform);
+        let mut choices = actions(&tray);
+        choices.extend(actions(&context));
+        assert_eq!(
+            choices.contains(&MenuAction::ToggleCaptureExclusion),
+            platform == WINDOWS
+        );
+        for expected in [
+            MenuAction::SummonPet,
+            MenuAction::ComeHere,
+            MenuAction::Sit,
+            MenuAction::Sleep,
+            MenuAction::Locale(Locale::Ko),
+            MenuAction::Locale(Locale::En),
+            MenuAction::PinDisplay(Some("main".to_string())),
+            MenuAction::ExcludeApp("Editor".to_string()),
+            MenuAction::OpenSettings,
+            MenuAction::Quit,
+        ] {
+            assert!(choices.contains(&expected), "{expected:?}");
+        }
+        for action in choices {
+            reaches_the_host(platform, action);
+        }
+    }
+}
+
+fn reaches_the_host(platform: PlatformConvention, action: MenuAction) {
+    let dir = TempDir::new("choice");
+    let mut rig = Rig::start(&dir, mock(platform));
+    rig.tick(16);
+    if action == MenuAction::SummonPet {
+        rig.menu(MenuAction::TimedHide(HidePreset::UntilSummoned));
+    }
+    rig.run(3_000);
+    let tick = rig.menu(action.clone());
+    let stored = SettingsStore::new(dir.paths(), platform).load().0;
+    let now = rig.unix_ms;
+    match action {
+        MenuAction::SummonPet => {
+            assert!(tick.visible);
+            assert_eq!(stored.timed_hide_until_unix_ms, None);
+        }
+        MenuAction::ComeHere => {
+            let cursor = rig.host.backend().cursor.pos;
+            let before = (output(&rig).position.x - cursor.x).abs();
+            rig.run(8_000);
+            let after = (output(&rig).position.x - cursor.x).abs();
+            assert!(after < before - 100.0, "{before} -> {after}");
+        }
+        MenuAction::Sit => {
+            rig.run(5_000);
+            assert_eq!(output(&rig).action, ActionKind::Sit);
+        }
+        MenuAction::Sleep => {
+            rig.run(10_000);
+            assert!(output(&rig).asleep);
+        }
+        MenuAction::TimedHide(preset) => {
+            assert!(!tick.visible);
+            let until = preset.duration_ms().map_or(u64::MAX, |ms| now + ms);
+            assert_eq!(stored.timed_hide_until_unix_ms, Some(until));
+        }
+        MenuAction::SetActivityRange(range) => assert_eq!(stored.pet.activity_range, range),
+        MenuAction::SetLiveliness(level) => assert_eq!(stored.pet.liveliness, level),
+        MenuAction::PinDisplay(id) => assert_eq!(stored.pet.pinned_display_id, id),
+        MenuAction::SetSize(size) => assert_eq!(stored.pet.size_px, size as f32),
+        MenuAction::ToggleSound => assert!(stored.pet.sound_enabled),
+        MenuAction::ToggleCaptureExclusion => {
+            assert!(stored.exclude_from_capture);
+            assert_eq!(rig.host.backend().capture_exclusion, Some(true));
+        }
+        MenuAction::ExcludeApp(app) => assert_eq!(stored.pet.excluded_apps, vec![app]),
+        MenuAction::Locale(locale) => assert_eq!(stored.locale, locale),
+        MenuAction::OpenSettings => assert_eq!(rig.host.backend().settings_opened, 1),
+        MenuAction::Quit => assert!(tick.quit),
+    }
+}
+
+#[test]
+fn the_tray_menu_switches_the_language() {
+    let dir = TempDir::new("traylocale");
+    let mut rig = Rig::start(&dir, mock(MAC));
+    rig.tick(16);
+    let checked = |menu: &[MenuItem]| {
+        flatten(menu)
+            .into_iter()
+            .filter(|item| item.checked && matches!(item.action, Some(MenuAction::Locale(_))))
+            .filter_map(|item| item.action.clone())
+            .collect::<Vec<_>>()
+    };
+    let korean = rig.host.tray_menu(rig.clock());
+    assert_eq!(checked(&korean), vec![MenuAction::Locale(Locale::Ko)]);
+    assert!(flatten(&korean).iter().any(|item| item.label == "언어"));
+    rig.menu(MenuAction::Locale(Locale::En));
+    let english = rig.host.tray_menu(rig.clock());
+    assert_eq!(checked(&english), vec![MenuAction::Locale(Locale::En)]);
+    assert!(flatten(&english)
+        .iter()
+        .any(|item| item.label == "Language"));
+    assert_eq!(actions(&english), actions(&korean));
+    assert!(flatten(&rig.host.context_menu())
+        .iter()
+        .any(|item| item.label == "Come here"));
+    assert_eq!(saved(&dir).locale, Locale::En);
+}
+
+#[test]
+fn the_monitor_list_follows_display_changes() {
+    let dir = TempDir::new("monitors");
+    let mut rig = Rig::start(&dir, mock(MAC));
+    rig.tick(16);
+    let mut second = rig.host.backend().displays[0].clone();
+    second.display_id = "side".to_string();
+    second.is_primary = false;
+    second.frame.x = 1500.0;
+    second.work_area.x = 1500.0;
+    rig.host.backend_mut().displays.push(second);
+    rig.send(PlatformEvent::DisplaysChanged);
+    let menu = rig.host.tray_menu(rig.clock());
+    assert!(actions(&menu).contains(&MenuAction::PinDisplay(Some("side".to_string()))));
+}
+
+fn output(rig: &Rig) -> &pet_core::StepOutput {
+    rig.host.backend().last_output.as_ref().unwrap()
+}
+
+fn settle(rig: &mut Rig) -> Point {
+    rig.tick(16);
+    let position = output(rig).position;
+    let grab = Point::new(position.x, position.y - 120.0);
+    let backend = rig.host.backend_mut();
+    backend.cursor.pos = grab;
+    backend.cursor.shift_down = true;
+    rig.tick(16);
+    assert!(output(rig).input_window_enabled);
+    grab
+}
+
+fn press(rig: &mut Rig, at: Point) {
+    let backend = rig.host.backend_mut();
+    backend.cursor.pos = at;
+    backend.cursor.primary_down = true;
+    rig.send(PlatformEvent::PointerDown(at));
+}
+
+fn drag(rig: &mut Rig, to: Point) {
+    rig.host.backend_mut().cursor.pos = to;
+    rig.send(PlatformEvent::PointerMove(to));
+}
+
+fn let_go(rig: &mut Rig, at: Point) {
+    let backend = rig.host.backend_mut();
+    backend.cursor.pos = at;
+    backend.cursor.primary_down = false;
+    backend.cursor.shift_down = false;
+    rig.send(PlatformEvent::PointerUp(at));
+}
+
+fn pick_up(rig: &mut Rig) -> Point {
+    let grab = settle(rig);
+    press(rig, grab);
+    let mut at = grab;
+    for _ in 0..20 {
+        at.y -= 20.0;
+        drag(rig, at);
+    }
+    rig.run(1_000);
+    assert!(output(rig).hold.is_some());
+    assert_eq!(output(rig).action, ActionKind::HoldBelly);
+    at
+}
+
+fn lands(rig: &mut Rig) {
+    rig.host.backend_mut().cursor.pos = Point::new(20.0, 60.0);
+    let mut seen = Vec::new();
+    for _ in 0..200 {
+        rig.tick(16);
+        seen.push(output(rig).action);
+    }
+    assert!(seen.contains(&ActionKind::Land), "{seen:?}");
+    assert!(output(rig).hold.is_none());
+    assert_eq!(output(rig).position.y, 950.0);
+}
+
+#[test]
+fn a_dragged_pet_is_held_and_lands_when_let_go() {
+    let dir = TempDir::new("drag");
+    let mut rig = Rig::start(&dir, mock(MAC));
+    let at = pick_up(&mut rig);
+    let_go(&mut rig, at);
+    assert!(output(&rig).hold.is_none());
+    assert_ne!(output(&rig).action, ActionKind::Fly);
+    lands(&mut rig);
+}
+
+#[test]
+fn a_flicked_pet_flies() {
+    let dir = TempDir::new("flick");
+    let mut rig = Rig::start(&dir, mock(MAC));
+    let mut at = pick_up(&mut rig);
+    for _ in 0..8 {
+        at.x -= 30.0;
+        drag(&mut rig, at);
+    }
+    let_go(&mut rig, at);
+    assert_eq!(output(&rig).action, ActionKind::Fly);
+    lands(&mut rig);
+}
+
+#[test]
+fn a_release_seen_before_its_event_still_throws() {
+    let dir = TempDir::new("latebutton");
+    let mut rig = Rig::start(&dir, mock(MAC));
+    let mut at = pick_up(&mut rig);
+    for _ in 0..8 {
+        at.x -= 30.0;
+        drag(&mut rig, at);
+    }
+    rig.host.backend_mut().cursor.primary_down = false;
+    rig.tick(16);
+    assert!(output(&rig).hold.is_some());
+    let_go(&mut rig, at);
+    assert_eq!(output(&rig).action, ActionKind::Fly);
+}
+
+#[test]
+fn a_hold_recovers_when_the_release_never_arrives() {
+    let dir = TempDir::new("lostup");
+    let mut rig = Rig::start(&dir, mock(MAC));
+    pick_up(&mut rig);
+    rig.host.backend_mut().cursor.primary_down = false;
+    rig.tick(16);
+    rig.tick(16);
+    assert!(output(&rig).hold.is_none());
+    lands(&mut rig);
+}
+
+#[test]
+fn losing_input_puts_the_pet_down_without_throwing_it() {
+    let dir = TempDir::new("inputlost");
+    let mut rig = Rig::start(&dir, mock(MAC));
+    let mut at = pick_up(&mut rig);
+    for _ in 0..8 {
+        at.x -= 30.0;
+        drag(&mut rig, at);
+    }
+    rig.send(PlatformEvent::InputLost);
+    assert!(output(&rig).hold.is_none());
+    assert_ne!(output(&rig).action, ActionKind::Fly);
+    rig.host.backend_mut().cursor.primary_down = false;
+    lands(&mut rig);
+}
+
+#[test]
+fn a_press_and_drag_delivered_together_grabs_where_it_was_pressed() {
+    let dir = TempDir::new("batched");
+    let mut rig = Rig::start(&dir, mock(MAC));
+    let grab = settle(&mut rig);
+    let far = Point::new(grab.x, grab.y - 400.0);
+    let backend = rig.host.backend_mut();
+    backend.cursor.pos = far;
+    backend.cursor.primary_down = true;
+    backend.events = vec![
+        PlatformEvent::PointerDown(grab),
+        PlatformEvent::PointerMove(far),
+    ];
+    let tick = rig.tick(16);
+    assert_eq!(tick.next_wake_ms, Some(rig.mono_ms + pet_core::FRAME_MS));
+    rig.run(1_000);
+    assert_eq!(output(&rig).action, ActionKind::HoldBelly);
+}
+
+#[test]
+fn a_quick_click_pokes_without_lifting() {
+    let dir = TempDir::new("poke");
+    let mut rig = Rig::start(&dir, mock(MAC));
+    let grab = settle(&mut rig);
+    rig.host.backend_mut().events = vec![
+        PlatformEvent::PointerDown(grab),
+        PlatformEvent::PointerUp(grab),
+    ];
+    rig.tick(16);
+    rig.tick(16);
+    assert!(output(&rig).hold.is_none());
+    assert_eq!(output(&rig).action, ActionKind::LookAt);
 }

@@ -11,6 +11,7 @@ use serde::Serialize;
 use crate::backend::PlatformBackend;
 use crate::host::{DesktopHost, HostClock, Startup};
 use crate::instance::{AcquireResult, InstanceGuard, InstanceServer};
+use crate::menu::MenuItem;
 use crate::paths::AppPaths;
 
 pub const GROUND_OFFSET: f32 = 0.07;
@@ -28,6 +29,7 @@ pub trait NativeShell: PlatformBackend {
     fn next_check_in(&self) -> Option<Duration>;
     fn frames_rendered(&self) -> u64;
     fn settings_requests(&self) -> u64;
+    fn menu_entries(&self) -> u64;
 }
 
 pub fn picture_rect(position: Point, size: f32) -> Rect {
@@ -137,6 +139,14 @@ pub fn wait_timeout(
         .map(|timeout| timeout.max(MIN_WAIT))
 }
 
+pub fn menu_refresh_in(tray: &[MenuItem], now_unix_ms: u64) -> Option<Duration> {
+    let returns_at = tray.iter().find_map(|item| item.return_at_unix_ms)?;
+    let remaining = returns_at.saturating_sub(now_unix_ms);
+    Some(Duration::from_millis(
+        remaining.saturating_sub(1) % 60_000 + 1,
+    ))
+}
+
 fn mono_ms(started: Instant) -> u64 {
     CLOCK_BASE_MS + started.elapsed().as_millis() as u64
 }
@@ -179,6 +189,7 @@ fn drive<S: NativeShell>(
     limit: Option<Duration>,
 ) -> u64 {
     let mut wakes = 0;
+    let mut menus = None;
     loop {
         let now = clock(host.backend(), started);
         let tick = host.tick(now);
@@ -187,12 +198,18 @@ fn drive<S: NativeShell>(
         if tick.quit || remaining == Some(Duration::ZERO) {
             return wakes;
         }
+        let current = (host.tray_menu(now), host.context_menu());
+        if menus.as_ref() != Some(&current) {
+            host.backend_mut().sync_menus(&current.0, &current.1);
+        }
+        let refresh = menu_refresh_in(&current.0, now.unix_ms);
+        menus = Some(current);
         let shell = host.backend();
         let timeout = wait_timeout(
             mono_ms(started),
             tick.next_wake_ms,
             shell.cursor_poll_hz(),
-            shell.next_check_in(),
+            shell.next_check_in().into_iter().chain(refresh).min(),
             remaining,
         );
         host.backend_mut().wait(timeout);
@@ -227,6 +244,7 @@ pub struct SmokeReport {
     pub displays: usize,
     pub windows: usize,
     pub frames_rendered: u64,
+    pub menu_items: u64,
     pub wakes: u64,
     pub elapsed_ms: u64,
 }
@@ -273,12 +291,16 @@ fn smoke_in<S: NativeShell>(
     let windows = host.backend_mut().query_windows().len();
     let frames_rendered = host.backend().frames_rendered();
     let summoned = host.backend().settings_requests() > 0;
+    let menu_items = host.backend().menu_entries();
     host.shutdown().map_err(|error| error.to_string())?;
     if displays == 0 {
         return Err("no display was found".to_string());
     }
     if frames_rendered == 0 {
         return Err("no frame was drawn".to_string());
+    }
+    if menu_items == 0 {
+        return Err("no native menu was built".to_string());
     }
     if !summoned {
         return Err("a second launch did not reach the host".to_string());
@@ -289,6 +311,7 @@ fn smoke_in<S: NativeShell>(
         displays,
         windows,
         frames_rendered,
+        menu_items,
         wakes,
         elapsed_ms,
     })

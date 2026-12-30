@@ -149,6 +149,6 @@ impl Rig {
     }
 
     pub fn menu(&mut self, action: MenuAction) -> HostTick {
-        self.send(PlatformEvent::Menu(action))
+        self.send(PlatformEvent::MenuAction(action))
     }
 }

@@ -1,15 +1,26 @@
 mod common;
 
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::{mock, Rig, TempDir};
-use pet_core::{logical_frames, PhysicalDisplay, PlatformConvention, Point, Rect};
+use pet_core::{
+    logical_frames, DisplayInfo, PhysicalDisplay, PlatformConvention, Point, Rect, StepOutput,
+    WindowSnapshot,
+};
+use pet_desktop::backend::{
+    CursorSample, HotkeyRegistrationResult, MenuAction, PlatformBackend, PlatformEvent,
+};
+use pet_desktop::menu::{build_tray_menu, MenuItem};
+use pet_desktop::mock::MockBackend;
 use pet_desktop::native::{
-    hit_rect, logical_to_physical, picture_rect, premultiply, raster_side, wait_timeout,
-    RenderGate, GROUND_OFFSET,
+    hit_rect, logical_to_physical, menu_refresh_in, picture_rect, premultiply, raster_side, smoke,
+    wait_timeout, NativeShell, RenderGate, GROUND_OFFSET,
 };
 use pet_desktop::shortcut::{parse_shortcut, Key, Modifiers, Shortcut};
-use pet_desktop::store::AppSettings;
+use pet_desktop::store::{AppSettings, Locale};
+use pet_render::PetVisualFrame;
 
 #[test]
 fn shortcuts_map_to_the_key_codes_of_both_systems() {
@@ -158,4 +169,167 @@ fn an_unchanged_picture_is_not_drawn_again() {
     assert!(gate.admit(output, frame, 512));
     gate.reset();
     assert!(gate.admit(output, frame, 512));
+}
+
+#[test]
+fn the_tray_countdown_is_refreshed_on_the_minute() {
+    let settings = AppSettings::for_platform(PlatformConvention::MacOs);
+    let tray = |remaining| {
+        build_tray_menu(
+            &settings,
+            10_000,
+            PlatformConvention::MacOs,
+            remaining != 0,
+            (remaining != 0).then_some(remaining),
+        )
+    };
+    let millis = Duration::from_millis;
+    assert_eq!(menu_refresh_in(&tray(0), 10_000), None);
+    assert_eq!(
+        menu_refresh_in(&tray(150_000), 10_000),
+        Some(millis(30_000))
+    );
+    assert_eq!(
+        menu_refresh_in(&tray(120_000), 10_000),
+        Some(millis(60_000))
+    );
+    assert_eq!(menu_refresh_in(&tray(120_001), 10_000), Some(millis(1)));
+}
+
+type Synced = Arc<Mutex<Vec<(Vec<MenuItem>, Vec<MenuItem>)>>>;
+
+struct MenuShell {
+    inner: MockBackend,
+    synced: Synced,
+    wake: Sender<()>,
+    woken: Receiver<()>,
+}
+
+impl PlatformBackend for MenuShell {
+    fn platform(&self) -> PlatformConvention {
+        self.inner.platform()
+    }
+
+    fn supports_capture_exclusion(&self) -> bool {
+        false
+    }
+
+    fn query_displays(&mut self) -> Vec<DisplayInfo> {
+        self.inner.query_displays()
+    }
+
+    fn query_windows(&mut self) -> Vec<WindowSnapshot> {
+        Vec::new()
+    }
+
+    fn query_single_window(&mut self, _window_id: u64) -> Option<Rect> {
+        None
+    }
+
+    fn query_cursor_and_modifiers(&mut self) -> CursorSample {
+        self.inner.query_cursor_and_modifiers()
+    }
+
+    fn register_hotkeys(
+        &mut self,
+        _summon: Option<&str>,
+        _hide: Option<&str>,
+    ) -> HotkeyRegistrationResult {
+        HotkeyRegistrationResult::default()
+    }
+
+    fn apply_frame(&mut self, output: &StepOutput, frame: Option<&PetVisualFrame>) {
+        self.inner.apply_frame(output, frame);
+    }
+
+    fn set_capture_exclusion(&mut self, _enabled: bool) {}
+
+    fn open_settings_window(&mut self) {
+        self.inner.open_settings_window();
+    }
+
+    fn drain_platform_events(&mut self) -> Vec<PlatformEvent> {
+        self.inner.drain_platform_events()
+    }
+
+    fn sync_menus(&mut self, tray: &[MenuItem], pet_context: &[MenuItem]) {
+        let mut synced = self.synced.lock().unwrap();
+        if synced.is_empty() {
+            self.inner
+                .events
+                .push(PlatformEvent::MenuAction(MenuAction::Locale(Locale::En)));
+        }
+        synced.push((tray.to_vec(), pet_context.to_vec()));
+    }
+}
+
+impl NativeShell for MenuShell {
+    const NAME: &'static str = "test";
+
+    fn waker(&self) -> Box<dyn Fn() + Send> {
+        let wake = self.wake.clone();
+        Box::new(move || {
+            let _ = wake.send(());
+        })
+    }
+
+    fn wait(&mut self, timeout: Option<Duration>) {
+        let longest = Duration::from_secs(3);
+        let _ = self
+            .woken
+            .recv_timeout(timeout.unwrap_or(longest).min(longest));
+    }
+
+    fn utc_offset_minutes(&self) -> i32 {
+        0
+    }
+
+    fn cursor_poll_hz(&self) -> u16 {
+        20
+    }
+
+    fn next_check_in(&self) -> Option<Duration> {
+        None
+    }
+
+    fn frames_rendered(&self) -> u64 {
+        u64::from(self.inner.last_frame.is_some())
+    }
+
+    fn settings_requests(&self) -> u64 {
+        u64::from(self.inner.settings_opened)
+    }
+
+    fn menu_entries(&self) -> u64 {
+        self.synced
+            .lock()
+            .unwrap()
+            .last()
+            .map_or(0, |(tray, pet)| (tray.len() + pet.len()) as u64)
+    }
+}
+
+#[test]
+fn the_loop_syncs_native_menus_only_when_they_change() {
+    let synced = Synced::default();
+    let shared = Arc::clone(&synced);
+    let report = smoke(
+        move || {
+            let (wake, woken) = channel();
+            Ok(MenuShell {
+                inner: mock(PlatformConvention::MacOs),
+                synced: shared,
+                wake,
+                woken,
+            })
+        },
+        Duration::from_millis(600),
+    )
+    .unwrap();
+    assert!(report.wakes > 2, "{}", report.wakes);
+    let synced = synced.lock().unwrap();
+    assert_eq!(synced.len(), 2);
+    assert_eq!(synced[0].1[0].label, "이리 와");
+    assert_eq!(synced[1].1[0].label, "Come here");
+    assert_ne!(synced[0].0, synced[1].0);
 }

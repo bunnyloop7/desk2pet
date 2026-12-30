@@ -69,6 +69,26 @@ fn hide_menu(locale: Locale) -> MenuItem {
     )
 }
 
+fn language_menu(current: Locale) -> MenuItem {
+    let languages = [
+        (Message::LanguageKorean, Locale::Ko),
+        (Message::LanguageEnglish, Locale::En),
+    ];
+    MenuItem::submenu(
+        text(current, Message::Language),
+        languages
+            .into_iter()
+            .map(|(name, locale)| {
+                MenuItem::choice(
+                    text(current, name),
+                    MenuAction::Locale(locale),
+                    current == locale,
+                )
+            })
+            .collect(),
+    )
+}
+
 fn hidden_status(
     settings: &AppSettings,
     now_unix_ms: u64,
@@ -193,6 +213,7 @@ pub fn build_tray_menu(
         ));
     }
     items.extend([
+        language_menu(locale),
         MenuItem::action(label(Message::Settings), MenuAction::OpenSettings),
         MenuItem::action(label(Message::Quit), MenuAction::Quit),
     ]);

@@ -4,6 +4,9 @@ use pet_core::{
 };
 use pet_render::PetVisualFrame;
 
+use crate::menu::MenuItem;
+use crate::store::Locale;
+
 pub fn host_convention() -> PlatformConvention {
     if cfg!(target_os = "windows") {
         PlatformConvention::Windows
@@ -70,6 +73,7 @@ pub enum MenuAction {
     SetSize(u32),
     ToggleSound,
     ToggleCaptureExclusion,
+    Locale(Locale),
     ExcludeApp(String),
     OpenSettings,
     Quit,
@@ -78,13 +82,16 @@ pub enum MenuAction {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlatformEvent {
     Hotkey(HotkeyId),
-    Menu(MenuAction),
+    MenuAction(MenuAction),
     Window(TrackedWindowEvent),
     ActiveWindow(Option<Rect>),
     Fullscreen(FullscreenSignal),
     DisplaysChanged,
     SleepResumed,
     Pointer(InputEvent),
+    PointerDown(Point),
+    PointerMove(Point),
+    PointerUp(Point),
     InputLost,
     QuitRequested,
 }
@@ -109,4 +116,5 @@ pub trait PlatformBackend {
         PlatformEnvironment::default()
     }
     fn watch_window(&mut self, _window_id: Option<u64>) {}
+    fn sync_menus(&mut self, _tray: &[MenuItem], _pet_context: &[MenuItem]) {}
 }

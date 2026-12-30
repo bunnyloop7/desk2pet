@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::ffi::{c_char, c_ulong, c_void, CStr};
+use std::ffi::{c_char, c_ulong, c_void, CStr, CString};
 use std::mem::size_of;
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
@@ -15,6 +15,8 @@ use crate::backend::{
     CursorSample, HotkeyId, HotkeyRegistrationResult, PlatformBackend, PlatformEnvironment,
     PlatformEvent,
 };
+use crate::menu::MenuItem;
+use crate::menu_dispatch::{build_menu, MenuCommands, MenuSink};
 use crate::native::{hit_rect, picture_rect, premultiply, raster_side, NativeShell, RenderGate};
 use crate::shortcut::parse_shortcut;
 
@@ -94,11 +96,10 @@ const BACKING_BUFFERED: usize = 2;
 const FLOATING_WINDOW_LEVEL: isize = 3;
 const BEHAVIOR_ALL_SPACES_STATIONARY_NO_FULLSCREEN: usize = 1 | (1 << 4) | (1 << 9);
 const ANIMATION_BEHAVIOR_NONE: isize = 2;
-const EVENT_LEFT_DOWN: usize = 1;
-const EVENT_LEFT_UP: usize = 2;
-const EVENT_RIGHT_UP: usize = 4;
 const EVENT_APPLICATION_DEFINED: usize = 15;
 const EVENT_MASK_ANY: usize = usize::MAX;
+const VARIABLE_STATUS_ITEM_LENGTH: f64 = -1.0;
+const CONTROL_STATE_ON: isize = 1;
 
 const SESSION_STATE_COMBINED: i32 = 0;
 const MOUSE_BUTTON_LEFT: u32 = 0;
@@ -151,6 +152,7 @@ extern "C" {
     fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> CfRef;
     fn CGRectMakeWithDictionaryRepresentation(dictionary: CfRef, rect: *mut CgRect) -> bool;
     fn CGDisplayBounds(display: u32) -> CgRect;
+    fn CGEventGetLocation(event: CfRef) -> CgPoint;
     fn CGMainDisplayID() -> u32;
     fn CGEventSourceButtonState(state: i32, button: u32) -> bool;
     fn CGEventSourceFlagsState(state: i32) -> u64;
@@ -285,8 +287,15 @@ struct Signals {
     environment_changed: bool,
 }
 
+#[derive(Default)]
+struct Menus {
+    pet: Option<Id>,
+    commands: MenuCommands,
+}
+
 thread_local! {
     static SIGNALS: RefCell<Signals> = RefCell::default();
+    static MENUS: RefCell<Menus> = RefCell::default();
 }
 
 unsafe fn class(name: &CStr) -> Id {
@@ -389,19 +398,20 @@ unsafe extern "C" fn hotkey_pressed(
     0
 }
 
-unsafe fn observer_class() -> Id {
-    let existing = class(c"Desk2petObserver");
+type ActionMethod = unsafe extern "C" fn(Id, Sel, Id);
+
+unsafe fn register_class(
+    name: &CStr,
+    superclass: &CStr,
+    actions: &[(&CStr, ActionMethod)],
+    queries: &[(&CStr, unsafe extern "C" fn(Id, Sel, Id) -> bool)],
+) -> Id {
+    let existing = class(name);
     if !existing.is_null() {
         return existing;
     }
-    let created = objc_allocateClassPair(class(c"NSObject"), c"Desk2petObserver".as_ptr(), 0);
-    let methods: [(&CStr, unsafe extern "C" fn(Id, Sel, Id)); 4] = [
-        (c"screensChanged:", screens_changed),
-        (c"systemWoke:", system_woke),
-        (c"frontChanged:", front_changed),
-        (c"accessibilityChanged:", accessibility_changed),
-    ];
-    for (selector, method) in methods {
+    let created = objc_allocateClassPair(class(superclass), name.as_ptr(), 0);
+    for &(selector, method) in actions {
         class_addMethod(
             created,
             sel_registerName(selector.as_ptr()),
@@ -409,8 +419,210 @@ unsafe fn observer_class() -> Id {
             c"v@:@".as_ptr(),
         );
     }
+    for &(selector, method) in queries {
+        class_addMethod(
+            created,
+            sel_registerName(selector.as_ptr()),
+            method as *const c_void,
+            c"c@:@".as_ptr(),
+        );
+    }
     objc_registerClassPair(created);
     created
+}
+
+unsafe fn observer_class() -> Id {
+    register_class(
+        c"Desk2petObserver",
+        c"NSObject",
+        &[
+            (c"screensChanged:", screens_changed),
+            (c"systemWoke:", system_woke),
+            (c"frontChanged:", front_changed),
+            (c"accessibilityChanged:", accessibility_changed),
+        ],
+        &[],
+    )
+}
+
+fn push(event: PlatformEvent) {
+    signal(|signals| signals.events.push(event));
+}
+
+unsafe fn event_point(event: Id) -> Option<Point> {
+    let source: CfRef = msg!(event, c"CGEvent"; CfRef);
+    (!source.is_null()).then(|| {
+        let at = CGEventGetLocation(source);
+        Point::new(at.x as f32, at.y as f32)
+    })
+}
+
+unsafe extern "C" fn accepts_first_mouse(_: Id, _: Sel, _: Id) -> bool {
+    true
+}
+
+unsafe extern "C" fn mouse_down(_: Id, _: Sel, event: Id) {
+    if let Some(at) = event_point(event) {
+        push(PlatformEvent::PointerDown(at));
+    }
+}
+
+unsafe extern "C" fn mouse_dragged(_: Id, _: Sel, event: Id) {
+    if let Some(at) = event_point(event) {
+        push(PlatformEvent::PointerMove(at));
+    }
+}
+
+unsafe extern "C" fn mouse_up(_: Id, _: Sel, event: Id) {
+    if let Some(at) = event_point(event) {
+        push(PlatformEvent::PointerUp(at));
+    }
+}
+
+unsafe extern "C" fn right_mouse_down(view: Id, _: Sel, event: Id) {
+    push(PlatformEvent::Pointer(InputEvent::SecondaryDown));
+    if let Some(menu) = MENUS.with(|menus| menus.borrow().pet) {
+        msg!(
+            class(c"NSMenu"),
+            c"popUpContextMenu:withEvent:forView:",
+            menu => Id,
+            event => Id,
+            view => Id;
+            ()
+        );
+    }
+}
+
+unsafe fn input_view_class() -> Id {
+    register_class(
+        c"D2pInputView",
+        c"NSView",
+        &[
+            (c"mouseDown:", mouse_down),
+            (c"mouseDragged:", mouse_dragged),
+            (c"mouseUp:", mouse_up),
+            (c"rightMouseDown:", right_mouse_down),
+        ],
+        &[(c"acceptsFirstMouse:", accepts_first_mouse)],
+    )
+}
+
+unsafe extern "C" fn menu_chosen(_: Id, _: Sel, sender: Id) {
+    let tag = msg!(sender, c"tag"; isize);
+    let action = u32::try_from(tag)
+        .ok()
+        .and_then(|id| MENUS.with(|menus| menus.borrow().commands.action(id)));
+    if let Some(action) = action {
+        push(PlatformEvent::MenuAction(action));
+    }
+}
+
+unsafe fn menu_target_class() -> Id {
+    register_class(
+        c"D2pMenuTarget",
+        c"NSObject",
+        &[(c"choose:", menu_chosen)],
+        &[],
+    )
+}
+
+unsafe fn string(text: &str) -> Option<Owned> {
+    let text = CString::new(text).ok()?;
+    Owned::new(CFStringCreateWithCString(null(), text.as_ptr(), UTF8))
+}
+
+struct NativeMenus {
+    target: Id,
+}
+
+impl NativeMenus {
+    unsafe fn entry(item: &MenuItem, action: Sel) -> Id {
+        let (Some(title), Some(key)) = (string(&item.label), string("")) else {
+            return null_mut();
+        };
+        let entry: Id = msg!(
+            msg!(class(c"NSMenuItem"), c"alloc"; Id),
+            c"initWithTitle:action:keyEquivalent:",
+            title.0 => CfRef,
+            action => Sel,
+            key.0 => CfRef;
+            Id
+        );
+        msg!(entry, c"setEnabled:", item.enabled => bool; ());
+        if item.checked {
+            msg!(entry, c"setState:", CONTROL_STATE_ON => isize; ());
+        }
+        entry
+    }
+
+    unsafe fn append(menu: Id, entry: Id) {
+        if !entry.is_null() {
+            msg!(menu, c"addItem:", entry => Id; ());
+            msg!(entry, c"release"; ());
+        }
+    }
+}
+
+impl MenuSink for NativeMenus {
+    type Menu = Id;
+
+    fn menu(&mut self) -> Id {
+        unsafe {
+            let menu: Id = msg!(msg!(class(c"NSMenu"), c"alloc"; Id), c"init"; Id);
+            msg!(menu, c"setAutoenablesItems:", false => bool; ());
+            menu
+        }
+    }
+
+    fn command(&mut self, menu: &mut Id, item: &MenuItem, id: u32) {
+        unsafe {
+            let action = if id == 0 {
+                null_mut()
+            } else {
+                sel_registerName(c"choose:".as_ptr())
+            };
+            let entry = Self::entry(item, action);
+            if !entry.is_null() {
+                msg!(entry, c"setTarget:", self.target => Id; ());
+                msg!(entry, c"setTag:", id as isize => isize; ());
+            }
+            Self::append(*menu, entry);
+        }
+    }
+
+    fn submenu(&mut self, menu: &mut Id, item: &MenuItem, child: Id) {
+        unsafe {
+            let entry = Self::entry(item, null_mut());
+            if !entry.is_null() {
+                msg!(entry, c"setSubmenu:", child => Id; ());
+            }
+            msg!(child, c"release"; ());
+            Self::append(*menu, entry);
+        }
+    }
+}
+
+unsafe fn status_item() -> Id {
+    let bar: Id = msg!(class(c"NSStatusBar"), c"systemStatusBar"; Id);
+    let item: Id = msg!(bar, c"statusItemWithLength:", VARIABLE_STATUS_ITEM_LENGTH => f64; Id);
+    msg!(item, c"retain"; Id);
+    let button: Id = msg!(item, c"button"; Id);
+    if let (Some(symbol), Some(name)) = (string("pawprint.fill"), string("desk2pet")) {
+        let image: Id = msg!(
+            class(c"NSImage"),
+            c"imageWithSystemSymbolName:accessibilityDescription:",
+            symbol.0 => CfRef,
+            name.0 => CfRef;
+            Id
+        );
+        if image.is_null() {
+            msg!(button, c"setTitle:", name.0 => CfRef; ());
+        } else {
+            msg!(button, c"setImage:", image => Id; ());
+        }
+        msg!(button, c"setToolTip:", name.0 => CfRef; ());
+    }
+    item
 }
 
 unsafe fn observe() -> Id {
@@ -829,6 +1041,8 @@ pub struct MacBackend {
     picture: Panel,
     input: Panel,
     layer: Id,
+    menu_target: Id,
+    status: Option<Id>,
     displays: Vec<DisplayInfo>,
     announced: Vec<DisplayInfo>,
     gate: RenderGate,
@@ -860,6 +1074,18 @@ impl MacBackend {
             }
             let picture = Panel::new(true)?;
             let input = Panel::new(true)?;
+            let input_view: Id = msg!(
+                msg!(input_view_class(), c"alloc"; Id),
+                c"initWithFrame:",
+                CgRect::default() => CgRect;
+                Id
+            );
+            let menu_target: Id = msg!(msg!(menu_target_class(), c"alloc"; Id), c"init"; Id);
+            if input_view.is_null() || menu_target.is_null() {
+                return Err("cannot create the pet input view".to_string());
+            }
+            msg!(input.window, c"setContentView:", input_view => Id; ());
+            msg!(input_view, c"release"; ());
             let layer: Id = msg!(class(c"CALayer"), c"layer"; Id);
             let view: Id = msg!(picture.window, c"contentView"; Id);
             msg!(view, c"setLayer:", layer => Id; ());
@@ -869,6 +1095,8 @@ impl MacBackend {
                 picture,
                 input,
                 layer,
+                menu_target,
+                status: None,
                 announced: displays.clone(),
                 displays,
                 gate: RenderGate::default(),
@@ -994,32 +1222,23 @@ impl MacBackend {
             events.push(PlatformEvent::ActiveWindow(active));
         }
     }
-
-    unsafe fn route(&self, event: Id) {
-        let number = msg!(event, c"windowNumber"; isize);
-        if number != msg!(self.input.window, c"windowNumber"; isize) {
-            return;
-        }
-        let pointer = match msg!(event, c"type"; usize) {
-            EVENT_LEFT_DOWN => InputEvent::PrimaryDown,
-            EVENT_LEFT_UP => InputEvent::PrimaryUp,
-            EVENT_RIGHT_UP => InputEvent::SecondaryDown,
-            _ => return,
-        };
-        SIGNALS.with(|signals| {
-            signals
-                .borrow_mut()
-                .events
-                .push(PlatformEvent::Pointer(pointer));
-        });
-    }
 }
 
 impl Drop for MacBackend {
     fn drop(&mut self) {
         let _pool = Pool::new();
         self.unregister_hotkeys();
+        let menus = MENUS.with(|menus| std::mem::take(&mut *menus.borrow_mut()));
         unsafe {
+            if let Some(item) = self.status.take() {
+                let bar: Id = msg!(class(c"NSStatusBar"), c"systemStatusBar"; Id);
+                msg!(bar, c"removeStatusItem:", item => Id; ());
+                msg!(item, c"release"; ());
+            }
+            if let Some(menu) = menus.pet {
+                msg!(menu, c"release"; ());
+            }
+            msg!(self.menu_target, c"release"; ());
             if !self.hotkey_handler.is_null() {
                 RemoveEventHandler(self.hotkey_handler);
             }
@@ -1178,6 +1397,33 @@ impl PlatformBackend for MacBackend {
         self.environment = Some((Instant::now(), environment));
         environment
     }
+
+    fn sync_menus(&mut self, tray: &[MenuItem], pet_context: &[MenuItem]) {
+        let _pool = Pool::new();
+        let mut commands = MenuCommands::default();
+        let mut sink = NativeMenus {
+            target: self.menu_target,
+        };
+        let tray = build_menu(&mut sink, tray, &mut commands);
+        let pet = build_menu(&mut sink, pet_context, &mut commands);
+        let previous = MENUS.with(|menus| {
+            std::mem::replace(
+                &mut *menus.borrow_mut(),
+                Menus {
+                    pet: Some(pet),
+                    commands,
+                },
+            )
+        });
+        unsafe {
+            if let Some(menu) = previous.pet {
+                msg!(menu, c"release"; ());
+            }
+            let item = *self.status.get_or_insert_with(|| status_item());
+            msg!(item, c"setMenu:", tray => Id; ());
+            msg!(tray, c"release"; ());
+        }
+    }
 }
 
 impl NativeShell for MacBackend {
@@ -1214,7 +1460,6 @@ impl NativeShell for MacBackend {
                 if event.is_null() {
                     break;
                 }
-                self.route(event);
                 msg!(app, c"sendEvent:", event => Id; ());
                 until = msg!(dates, c"distantPast"; Id);
             }
@@ -1245,5 +1490,17 @@ impl NativeShell for MacBackend {
 
     fn settings_requests(&self) -> u64 {
         self.settings_requests
+    }
+
+    fn menu_entries(&self) -> u64 {
+        let pet = MENUS.with(|menus| menus.borrow().pet);
+        unsafe {
+            let tray: Option<Id> = self.status.map(|item| msg!(item, c"menu"; Id));
+            [tray, pet]
+                .into_iter()
+                .flatten()
+                .map(|menu| msg!(menu, c"numberOfItems"; isize) as u64)
+                .sum()
+        }
     }
 }

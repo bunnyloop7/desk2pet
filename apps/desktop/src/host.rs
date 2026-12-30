@@ -4,8 +4,8 @@ use std::hash::{BuildHasher, Hasher};
 use std::io;
 
 use pet_core::{
-    FullscreenSignal, InputEvent, PetCommand, PetConfig, PetEngine, PetInput, PlatformConvention,
-    Rect, ShellRequest, TrackedWindowEvent, WindowSnapshot, FRAME_MS,
+    DisplayInfo, FullscreenSignal, InputEvent, PetCommand, PetConfig, PetEngine, PetInput,
+    PlatformConvention, Point, Rect, ShellRequest, TrackedWindowEvent, WindowSnapshot, FRAME_MS,
 };
 use pet_render::{build_frame, CatAppearance};
 
@@ -122,6 +122,8 @@ struct Gathered {
     commands: Vec<PetCommand>,
     events: Vec<InputEvent>,
     window_events: Vec<TrackedWindowEvent>,
+    pointer: Option<Point>,
+    button: Option<bool>,
 }
 
 pub struct DesktopHost<B: PlatformBackend> {
@@ -147,6 +149,9 @@ pub struct DesktopHost<B: PlatformBackend> {
     active_window: Option<Rect>,
     last_cursor: Option<CursorSample>,
     last_input_ms: u64,
+    displays: Vec<DisplayInfo>,
+    pointer_held: bool,
+    deferred: Vec<PlatformEvent>,
     visible: bool,
     quit: bool,
 }
@@ -203,10 +208,11 @@ impl<B: PlatformBackend> DesktopHost<B> {
             backend.set_capture_exclusion(settings.exclude_from_capture);
         }
         let environment = backend.query_environment();
+        let displays = backend.query_displays();
         let engine = PetEngine::new(
             settings.pet_seed,
             engine_config(&settings.pet, environment),
-            backend.query_displays(),
+            displays.clone(),
         );
         let startup_commands = settings
             .timed_hide_until_unix_ms
@@ -237,6 +243,9 @@ impl<B: PlatformBackend> DesktopHost<B> {
             active_window: None,
             last_cursor: None,
             last_input_ms: 0,
+            displays,
+            pointer_held: false,
+            deferred: Vec::new(),
             visible: true,
             quit: false,
         });
@@ -327,7 +336,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
         build_pet_context_menu(&self.settings, self.perched_app())
     }
 
-    pub fn tray_menu(&mut self, clock: HostClock) -> Vec<MenuItem> {
+    pub fn tray_menu(&self, clock: HostClock) -> Vec<MenuItem> {
         let remaining = self
             .settings
             .timed_hide_until_unix_ms
@@ -350,7 +359,6 @@ impl<B: PlatformBackend> DesktopHost<B> {
             let returns = text(locale, Message::ReturnsAt).replace("{time}", &time);
             status.label = format!("{} ({returns})", status.label);
         }
-        let displays = self.backend.query_displays();
         let pinned = self.settings.pet.pinned_display_id.as_deref();
         let monitors = items.iter_mut().find(|item| {
             item.children
@@ -359,7 +367,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
         });
         if let Some(menu) = monitors {
             menu.children
-                .extend(displays.iter().enumerate().map(|(index, display)| {
+                .extend(self.displays.iter().enumerate().map(|(index, display)| {
                     MenuItem::choice(
                         monitor_label(locale, index + 1),
                         MenuAction::PinDisplay(Some(display.display_id.clone())),
@@ -387,8 +395,21 @@ impl<B: PlatformBackend> DesktopHost<B> {
             self.summon(&mut gathered);
             self.open_settings();
         }
-        for event in self.backend.drain_platform_events() {
-            self.handle_event(event, clock, &mut gathered);
+        let mut incoming = std::mem::take(&mut self.deferred);
+        incoming.extend(self.backend.drain_platform_events());
+        for event in incoming {
+            let pointer = matches!(
+                event,
+                PlatformEvent::PointerDown(_)
+                    | PlatformEvent::PointerMove(_)
+                    | PlatformEvent::PointerUp(_)
+                    | PlatformEvent::InputLost
+            );
+            if pointer && gathered.button.is_some() {
+                self.deferred.push(event);
+            } else {
+                self.handle_event(event, clock, &mut gathered);
+            }
         }
         if self
             .settings
@@ -401,6 +422,10 @@ impl<B: PlatformBackend> DesktopHost<B> {
         }
 
         let cursor = self.backend.query_cursor_and_modifiers();
+        let was_down = self.last_cursor.is_some_and(|last| last.primary_down);
+        let primary_down = gathered
+            .button
+            .unwrap_or(cursor.primary_down || self.pointer_held && was_down);
         if self.typed(cursor) && gathered.events.is_empty() {
             gathered.events.push(InputEvent::KeyActivity);
         }
@@ -411,16 +436,17 @@ impl<B: PlatformBackend> DesktopHost<B> {
         });
         self.poll_watch(now, &mut gathered.window_events);
         let fullscreen = self.next_fullscreen_signal(now);
-        let displays_changed = gathered
-            .displays_changed
-            .then(|| self.backend.query_displays());
+        let displays_changed = gathered.displays_changed.then(|| {
+            self.displays = self.backend.query_displays();
+            self.displays.clone()
+        });
 
         let mut output = self.engine.step(&PetInput {
             now_ms: now,
             local_hour: (clock.local_minute_of_day(clock.unix_ms) / 60) as u8,
-            cursor: cursor.pos,
+            cursor: gathered.pointer.unwrap_or(cursor.pos),
             cursor_idle_ms: None,
-            primary_down: cursor.primary_down,
+            primary_down,
             shift_down: cursor.shift_down,
             input_lost: gathered.input_lost,
             events: gathered.events,
@@ -460,7 +486,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
         match event {
             PlatformEvent::Hotkey(HotkeyId::Summon) => self.summon(gathered),
             PlatformEvent::Hotkey(HotkeyId::Hide) => self.hide(None, clock, gathered),
-            PlatformEvent::Menu(action) => self.handle_menu(action, clock, gathered),
+            PlatformEvent::MenuAction(action) => self.handle_menu(action, clock, gathered),
             PlatformEvent::Window(event) => {
                 gathered.window_events.push(event);
                 if let Some(watch) = self.watch.as_mut() {
@@ -475,7 +501,23 @@ impl<B: PlatformBackend> DesktopHost<B> {
             PlatformEvent::DisplaysChanged => gathered.displays_changed = true,
             PlatformEvent::SleepResumed => gathered.resumed = true,
             PlatformEvent::Pointer(input) => gathered.events.push(input),
-            PlatformEvent::InputLost => gathered.input_lost = true,
+            PlatformEvent::PointerDown(at) => {
+                gathered.pointer = Some(at);
+                gathered.button = Some(true);
+                gathered.events.push(InputEvent::PrimaryDown);
+                self.pointer_held = true;
+            }
+            PlatformEvent::PointerMove(at) => gathered.pointer = Some(at),
+            PlatformEvent::PointerUp(at) => {
+                gathered.pointer = Some(at);
+                gathered.button = Some(false);
+                gathered.events.push(InputEvent::PrimaryUp);
+                self.pointer_held = false;
+            }
+            PlatformEvent::InputLost => {
+                gathered.input_lost = true;
+                self.pointer_held = false;
+            }
             PlatformEvent::QuitRequested => self.quit = true,
         }
     }
@@ -490,6 +532,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
                 return self.hide(preset.duration_ms(), clock, gathered)
             }
             MenuAction::OpenSettings => return self.open_settings(),
+            MenuAction::Locale(locale) => return self.set_locale(locale),
             MenuAction::Quit => return self.quit = true,
             MenuAction::SetActivityRange(range) => self.settings.pet.activity_range = range,
             MenuAction::SetLiveliness(level) => self.settings.pet.liveliness = level,
@@ -691,8 +734,10 @@ impl<B: PlatformBackend> DesktopHost<B> {
             .filter(|_| self.visible)
             .map(Watch::next_poll_ms);
         let fullscreen = self.fullscreen_poll.as_ref().map(|poll| poll.next_ms);
-        let pending = (self.windows_wanted && self.visible || !self.fullscreen_queue.is_empty())
-            .then_some(now + FRAME_MS);
+        let pending = (self.windows_wanted && self.visible
+            || !self.fullscreen_queue.is_empty()
+            || !self.deferred.is_empty())
+        .then_some(now + FRAME_MS);
         [engine, expiry, watch, fullscreen, pending]
             .into_iter()
             .flatten()
