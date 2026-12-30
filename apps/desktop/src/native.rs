@@ -1,0 +1,314 @@
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use pet_core::{ActionKind, Facing, OverlayMicroMotion, PhysicalDisplay, Point, Rect, StepOutput};
+use pet_render::PetVisualFrame;
+use serde::Serialize;
+
+use crate::backend::PlatformBackend;
+use crate::host::{DesktopHost, HostClock, Startup};
+use crate::instance::{AcquireResult, InstanceGuard, InstanceServer};
+use crate::paths::AppPaths;
+
+pub const GROUND_OFFSET: f32 = 0.07;
+const CLOCK_BASE_MS: u64 = 1_000;
+const MIN_WAIT: Duration = Duration::from_millis(1);
+const WAKE_LIMIT: Duration = Duration::from_secs(3);
+const RELAUNCH_DELAY: Duration = Duration::from_millis(100);
+
+pub trait NativeShell: PlatformBackend {
+    const NAME: &'static str;
+    fn waker(&self) -> Box<dyn Fn() + Send>;
+    fn wait(&mut self, timeout: Option<Duration>);
+    fn utc_offset_minutes(&self) -> i32;
+    fn cursor_poll_hz(&self) -> u16;
+    fn next_check_in(&self) -> Option<Duration>;
+    fn frames_rendered(&self) -> u64;
+    fn settings_requests(&self) -> u64;
+}
+
+pub fn picture_rect(position: Point, size: f32) -> Rect {
+    Rect::new(
+        position.x - size / 2.0,
+        position.y - size * (1.0 - GROUND_OFFSET),
+        size,
+        size,
+    )
+}
+
+pub fn hit_rect(position: Point, size: f32) -> Rect {
+    Rect::new(position.x - size / 2.0, position.y - size, size, size)
+}
+
+pub fn raster_side(size_px: f32, scale: f32) -> u32 {
+    (size_px * scale).round().max(1.0) as u32
+}
+
+pub fn premultiply(rgba: &[u8], blue_first: bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity(rgba.len());
+    for &[r, g, b, a] in rgba.as_chunks::<4>().0 {
+        let scaled = |channel: u8| ((u16::from(channel) * u16::from(a) + 127) / 255) as u8;
+        let (first, last) = if blue_first { (b, r) } else { (r, b) };
+        out.extend_from_slice(&[scaled(first), scaled(g), scaled(last), a]);
+    }
+    out
+}
+
+pub fn logical_to_physical(point: Point, physical: &[PhysicalDisplay], logical: &[Rect]) -> Point {
+    physical
+        .iter()
+        .zip(logical)
+        .min_by(|(_, a), (_, b)| {
+            let gap = |frame: &Rect| point.distance_to(frame.nearest_point(point));
+            gap(a)
+                .total_cmp(&gap(b))
+                .then(b.contains(point).cmp(&a.contains(point)))
+        })
+        .map_or(point, |(display, frame)| {
+            Point::new(
+                display.frame.x + (point.x - frame.x) * display.scale_factor,
+                display.frame.y + (point.y - frame.y) * display.scale_factor,
+            )
+        })
+}
+
+#[derive(Debug, PartialEq)]
+enum Drawn {
+    Still {
+        action: ActionKind,
+        facing: Facing,
+        overlay: OverlayMicroMotion,
+        size_px: f32,
+    },
+    Moving(PetVisualFrame),
+}
+
+#[derive(Debug, Default)]
+pub struct RenderGate {
+    last: Option<(Drawn, u32)>,
+}
+
+impl RenderGate {
+    pub fn admit(&mut self, output: &StepOutput, frame: &PetVisualFrame, side: u32) -> bool {
+        let still = output.action.is_rest()
+            && output.blend.is_none()
+            && !output.overlay.active
+            && output.hold.is_none();
+        let next = if still {
+            Drawn::Still {
+                action: output.action,
+                facing: output.facing,
+                overlay: output.overlay,
+                size_px: frame.size_px,
+            }
+        } else {
+            Drawn::Moving(frame.clone())
+        };
+        let next = Some((next, side));
+        if self.last == next {
+            return false;
+        }
+        self.last = next;
+        true
+    }
+
+    pub fn reset(&mut self) {
+        self.last = None;
+    }
+}
+
+pub fn wait_timeout(
+    now_ms: u64,
+    next_wake_ms: Option<u64>,
+    cursor_poll_hz: u16,
+    check_in: Option<Duration>,
+    remaining: Option<Duration>,
+) -> Option<Duration> {
+    let wake = next_wake_ms.map(|at| Duration::from_millis(at.saturating_sub(now_ms)));
+    let poll =
+        (cursor_poll_hz > 0).then(|| Duration::from_millis(1_000 / u64::from(cursor_poll_hz)));
+    [wake, poll, check_in, remaining]
+        .into_iter()
+        .flatten()
+        .min()
+        .map(|timeout| timeout.max(MIN_WAIT))
+}
+
+fn mono_ms(started: Instant) -> u64 {
+    CLOCK_BASE_MS + started.elapsed().as_millis() as u64
+}
+
+fn clock<S: NativeShell>(shell: &S, started: Instant) -> HostClock {
+    HostClock {
+        mono_ms: mono_ms(started),
+        unix_ms: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_millis() as u64),
+        utc_offset_minutes: shell.utc_offset_minutes(),
+    }
+}
+
+type Opened<S> = (Box<DesktopHost<S>>, Arc<AtomicBool>);
+
+fn open<S: NativeShell>(
+    shell: S,
+    paths: AppPaths,
+    server: InstanceServer,
+    started: Instant,
+) -> Result<Opened<S>, String> {
+    let signaled = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&signaled);
+    let wake = shell.waker();
+    server.set_waker(Box::new(move || {
+        flag.store(true, Ordering::SeqCst);
+        wake();
+    }));
+    let now = clock(&shell, started);
+    match DesktopHost::start(paths, shell, Some(server), false, now) {
+        Startup::Running(host) => Ok((host, signaled)),
+        Startup::CrashLoopStopped => Err("stopped after repeated crashes".to_string()),
+    }
+}
+
+fn drive<S: NativeShell>(
+    host: &mut DesktopHost<S>,
+    started: Instant,
+    limit: Option<Duration>,
+) -> u64 {
+    let mut wakes = 0;
+    loop {
+        let now = clock(host.backend(), started);
+        let tick = host.tick(now);
+        wakes += 1;
+        let remaining = limit.map(|limit| limit.saturating_sub(started.elapsed()));
+        if tick.quit || remaining == Some(Duration::ZERO) {
+            return wakes;
+        }
+        let shell = host.backend();
+        let timeout = wait_timeout(
+            mono_ms(started),
+            tick.next_wake_ms,
+            shell.cursor_poll_hz(),
+            shell.next_check_in(),
+            remaining,
+        );
+        host.backend_mut().wait(timeout);
+    }
+}
+
+fn acquire(dir: &Path) -> Result<AcquireResult, String> {
+    InstanceGuard::acquire(dir).map_err(|error| error.to_string())
+}
+
+pub fn run<S: NativeShell>(
+    create: impl FnOnce() -> Result<S, String>,
+    paths: AppPaths,
+) -> Result<(), String> {
+    let AcquireResult::Primary(server) = acquire(paths.dir())? else {
+        println!("pet-desktop is already running; it has been asked to show the pet");
+        return Ok(());
+    };
+    let started = Instant::now();
+    let (mut host, _) = open(create()?, paths, server, started)?;
+    for notice in host.notices() {
+        eprintln!("{}", notice.text);
+    }
+    drive(&mut host, started, None);
+    host.shutdown().map_err(|error| error.to_string())
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SmokeReport {
+    pub status: &'static str,
+    pub platform: &'static str,
+    pub displays: usize,
+    pub windows: usize,
+    pub frames_rendered: u64,
+    pub wakes: u64,
+    pub elapsed_ms: u64,
+}
+
+fn relaunch_wakes<S: NativeShell>(
+    host: &mut DesktopHost<S>,
+    signaled: &AtomicBool,
+    dir: PathBuf,
+) -> Result<(), String> {
+    let second = thread::spawn(move || {
+        thread::sleep(RELAUNCH_DELAY);
+        matches!(
+            InstanceGuard::acquire(&dir),
+            Ok(AcquireResult::SignaledExisting)
+        )
+    });
+    let waiting = Instant::now();
+    while !signaled.load(Ordering::SeqCst) && waiting.elapsed() < WAKE_LIMIT {
+        host.backend_mut().wait(Some(WAKE_LIMIT));
+    }
+    let woke_in_time = waiting.elapsed() < WAKE_LIMIT;
+    let delivered = second.join().unwrap_or(false);
+    if delivered && woke_in_time {
+        Ok(())
+    } else {
+        Err("a second launch did not wake the event loop".to_string())
+    }
+}
+
+fn smoke_in<S: NativeShell>(
+    create: impl FnOnce() -> Result<S, String>,
+    dir: PathBuf,
+    duration: Duration,
+) -> Result<SmokeReport, String> {
+    let AcquireResult::Primary(server) = acquire(&dir)? else {
+        return Err("a fresh folder already had a running instance".to_string());
+    };
+    let started = Instant::now();
+    let (mut host, signaled) = open(create()?, AppPaths::at(dir.clone()), server, started)?;
+    relaunch_wakes(&mut host, &signaled, dir)?;
+    let wakes = drive(&mut host, started, Some(duration));
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let displays = host.backend_mut().query_displays().len();
+    let windows = host.backend_mut().query_windows().len();
+    let frames_rendered = host.backend().frames_rendered();
+    let summoned = host.backend().settings_requests() > 0;
+    host.shutdown().map_err(|error| error.to_string())?;
+    if displays == 0 {
+        return Err("no display was found".to_string());
+    }
+    if frames_rendered == 0 {
+        return Err("no frame was drawn".to_string());
+    }
+    if !summoned {
+        return Err("a second launch did not reach the host".to_string());
+    }
+    Ok(SmokeReport {
+        status: "ok",
+        platform: S::NAME,
+        displays,
+        windows,
+        frames_rendered,
+        wakes,
+        elapsed_ms,
+    })
+}
+
+pub fn smoke<S: NativeShell>(
+    create: impl FnOnce() -> Result<S, String>,
+    duration: Duration,
+) -> Result<SmokeReport, String> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "desk2pet-smoke-native-{}-{nanos}",
+        std::process::id()
+    ));
+    let result = smoke_in(create, dir.clone(), duration);
+    let removed = std::fs::remove_dir_all(&dir).map_err(|error| error.to_string());
+    let report = result?;
+    removed?;
+    Ok(report)
+}

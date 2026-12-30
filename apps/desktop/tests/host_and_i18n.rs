@@ -7,7 +7,7 @@ use common::{mock, seed_settings, window, Rig, TempDir, MINUTE_MS, UNIX_BASE_MS}
 use pet_core::{
     ActivityRange, FullscreenSignal, InputEvent, Liveliness, PlatformConvention, Point, Rect,
 };
-use pet_desktop::backend::{HidePreset, HotkeyId, MenuAction, PlatformEvent};
+use pet_desktop::backend::{HidePreset, HotkeyId, MenuAction, PlatformEnvironment, PlatformEvent};
 use pet_desktop::host::{DesktopHost, HostClock, NoticeKind, Startup};
 use pet_desktop::i18n::{catalog, text, Message};
 use pet_desktop::instance::{AcquireResult, InstanceGuard};
@@ -283,6 +283,7 @@ fn a_perched_window_is_followed_and_released_when_closed() {
     let mut rig = Rig::start(&dir, mock(MAC));
     perch(&mut rig);
     assert_eq!(rig.host.perched_app(), Some("Editor"));
+    assert_eq!(rig.host.backend().watched, Some(42));
     assert!(
         actions(&rig.host.context_menu()).contains(&MenuAction::ExcludeApp("Editor".to_string()))
     );
@@ -297,6 +298,7 @@ fn a_perched_window_is_followed_and_released_when_closed() {
     rig.host.backend_mut().windows.clear();
     rig.run(1_000);
     assert_eq!(rig.host.perched_app(), None);
+    assert_eq!(rig.host.backend().watched, None);
 }
 
 #[test]
@@ -450,4 +452,58 @@ fn an_automatic_crash_loop_stops_and_the_next_manual_start_says_so() {
     rig.menu(MenuAction::OpenSettings);
     assert!(!saved(&dir).notify_crash_stopped);
     assert_eq!(rig.host.backend().settings_opened, 1);
+}
+
+#[test]
+fn language_and_onboarding_choices_are_saved_at_once() {
+    let dir = TempDir::new("locale");
+    let mut backend = mock(MAC);
+    backend.hotkey_result.summon_conflict = true;
+    let mut rig = Rig::start(&dir, backend);
+    let shortcut = saved(&dir).summon_shortcut.unwrap();
+    let korean = rig.host.notices()[0].text.clone();
+    assert!(rig.host.onboarding_pending());
+
+    rig.host.set_locale(Locale::En);
+    assert_eq!(saved(&dir).locale, Locale::En);
+    assert_ne!(rig.host.notices()[0].text, korean);
+    assert!(rig.host.notices()[0].text.contains(&shortcut));
+    assert_eq!(saved(&dir).summon_shortcut.as_deref(), Some(&*shortcut));
+
+    rig.host.set_onboarding_completed(true);
+    assert!(saved(&dir).onboarding_completed);
+    assert!(!rig.host.onboarding_pending());
+    rig.host.set_onboarding_completed(false);
+    assert!(!saved(&dir).onboarding_completed);
+}
+
+#[test]
+fn battery_and_reduced_motion_reach_the_engine_without_being_saved() {
+    let dir = TempDir::new("environment");
+    let mut backend = mock(MAC);
+    backend.environment.on_battery = true;
+    let mut rig = Rig::start(&dir, backend);
+    assert!(rig.host.engine_config().on_battery);
+    assert!(!rig.host.engine_config().reduced_motion);
+
+    for (on_battery, reduced_motion) in [(false, true), (true, true), (false, false)] {
+        rig.host.backend_mut().environment = PlatformEnvironment {
+            on_battery,
+            reduced_motion,
+        };
+        rig.tick(16);
+        assert_eq!(rig.host.engine_config().on_battery, on_battery);
+        assert_eq!(rig.host.engine_config().reduced_motion, reduced_motion);
+    }
+
+    rig.host.backend_mut().environment = PlatformEnvironment {
+        on_battery: true,
+        reduced_motion: true,
+    };
+    rig.menu(MenuAction::SetLiveliness(Liveliness::Quiet));
+    assert!(rig.host.engine_config().on_battery);
+    assert!(rig.host.engine_config().reduced_motion);
+    let stored = saved(&dir);
+    assert!(!stored.pet.on_battery);
+    assert!(!stored.pet.reduced_motion);
 }

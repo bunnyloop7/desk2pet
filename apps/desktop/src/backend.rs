@@ -21,6 +21,12 @@ pub struct CursorSample {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlatformEnvironment {
+    pub on_battery: bool,
+    pub reduced_motion: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HotkeyRegistrationResult {
     pub summon_conflict: bool,
     pub hide_conflict: bool,
@@ -99,4 +105,8 @@ pub trait PlatformBackend {
     fn set_capture_exclusion(&mut self, enabled: bool);
     fn open_settings_window(&mut self);
     fn drain_platform_events(&mut self) -> Vec<PlatformEvent>;
+    fn query_environment(&mut self) -> PlatformEnvironment {
+        PlatformEnvironment::default()
+    }
+    fn watch_window(&mut self, _window_id: Option<u64>) {}
 }

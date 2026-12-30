@@ -4,19 +4,21 @@ use std::hash::{BuildHasher, Hasher};
 use std::io;
 
 use pet_core::{
-    FullscreenSignal, InputEvent, PetCommand, PetEngine, PetInput, PlatformConvention, Rect,
-    ShellRequest, TrackedWindowEvent, WindowSnapshot, FRAME_MS,
+    FullscreenSignal, InputEvent, PetCommand, PetConfig, PetEngine, PetInput, PlatformConvention,
+    Rect, ShellRequest, TrackedWindowEvent, WindowSnapshot, FRAME_MS,
 };
 use pet_render::{build_frame, CatAppearance};
 
-use crate::backend::{CursorSample, HotkeyId, MenuAction, PlatformBackend, PlatformEvent};
+use crate::backend::{
+    CursorSample, HotkeyId, MenuAction, PlatformBackend, PlatformEnvironment, PlatformEvent,
+};
 use crate::crash_guard::{CrashGuard, StartupDecision};
 use crate::i18n::{text, Message};
 use crate::instance::{InstanceCommand, InstanceServer};
 use crate::menu::{build_pet_context_menu, build_tray_menu, monitor_label, MenuItem};
 use crate::paths::AppPaths;
 use crate::store::{
-    AppSettings, LoadOrigin, SettingsStore, HIDE_UNTIL_SUMMONED, MAX_SIZE_PX, MIN_SIZE_PX,
+    AppSettings, LoadOrigin, Locale, SettingsStore, HIDE_UNTIL_SUMMONED, MAX_SIZE_PX, MIN_SIZE_PX,
 };
 
 const WATCH_IDLE_MS: u64 = 500;
@@ -99,6 +101,18 @@ struct FullscreenPoll {
     next_ms: u64,
 }
 
+fn engine_config(pet: &PetConfig, environment: PlatformEnvironment) -> PetConfig {
+    PetConfig {
+        on_battery: pet.on_battery || environment.on_battery,
+        reduced_motion: pet.reduced_motion || environment.reduced_motion,
+        ..pet.clone()
+    }
+}
+
+fn notice_text(locale: Locale, kind: NoticeKind, shortcut: &str) -> String {
+    text(locale, kind.message()).replace("{shortcut}", shortcut)
+}
+
 #[derive(Default)]
 struct Gathered {
     summon: bool,
@@ -116,6 +130,7 @@ pub struct DesktopHost<B: PlatformBackend> {
     appearance: CatAppearance,
     store: SettingsStore,
     settings: AppSettings,
+    environment: PlatformEnvironment,
     crash_guard: CrashGuard,
     instance: Option<InstanceServer>,
     notices: Vec<Notice>,
@@ -187,9 +202,10 @@ impl<B: PlatformBackend> DesktopHost<B> {
         if backend.supports_capture_exclusion() && platform == PlatformConvention::Windows {
             backend.set_capture_exclusion(settings.exclude_from_capture);
         }
+        let environment = backend.query_environment();
         let engine = PetEngine::new(
             settings.pet_seed,
-            settings.pet.clone(),
+            engine_config(&settings.pet, environment),
             backend.query_displays(),
         );
         let startup_commands = settings
@@ -206,6 +222,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
             summon_shortcut: settings.summon_shortcut.clone(),
             hide_shortcut: settings.hide_shortcut.clone(),
             settings,
+            environment,
             crash_guard,
             instance,
             notices: Vec::new(),
@@ -255,6 +272,28 @@ impl<B: PlatformBackend> DesktopHost<B> {
 
     pub fn settings(&self) -> &AppSettings {
         &self.settings
+    }
+
+    pub fn engine_config(&self) -> &PetConfig {
+        self.engine.config()
+    }
+
+    pub fn set_locale(&mut self, locale: Locale) {
+        self.settings.locale = locale;
+        for notice in &mut self.notices {
+            let shortcut = match notice.kind {
+                NoticeKind::SummonShortcutConflict => self.settings.summon_shortcut.as_deref(),
+                NoticeKind::HideShortcutConflict => self.settings.hide_shortcut.as_deref(),
+                NoticeKind::CrashLoopStopped | NoticeKind::SaveFailed => None,
+            };
+            notice.text = notice_text(locale, notice.kind, shortcut.unwrap_or_default());
+        }
+        self.persist();
+    }
+
+    pub fn set_onboarding_completed(&mut self, done: bool) {
+        self.settings.onboarding_completed = done;
+        self.persist();
     }
 
     pub fn notices(&self) -> &[Notice] {
@@ -337,6 +376,11 @@ impl<B: PlatformBackend> DesktopHost<B> {
             commands: std::mem::take(&mut self.startup_commands),
             ..Gathered::default()
         };
+        let environment = self.backend.query_environment();
+        if environment != self.environment {
+            self.environment = environment;
+            self.apply_config();
+        }
         while let Some(InstanceCommand::OpenSettingsAndSummon) =
             self.instance.as_ref().and_then(InstanceServer::try_recv)
         {
@@ -477,8 +521,13 @@ impl<B: PlatformBackend> DesktopHost<B> {
                 gathered.commands.push(PetCommand::ExcludeApp(app));
             }
         }
-        self.engine.set_config(self.settings.pet.clone());
+        self.apply_config();
         self.persist();
+    }
+
+    fn apply_config(&mut self) {
+        self.engine
+            .set_config(engine_config(&self.settings.pet, self.environment));
     }
 
     fn summon(&mut self, gathered: &mut Gathered) {
@@ -512,7 +561,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
         if self.notices.iter().any(|notice| notice.kind == kind) {
             return;
         }
-        let text = text(self.settings.locale, kind.message()).replace("{shortcut}", shortcut);
+        let text = notice_text(self.settings.locale, kind, shortcut);
         self.notices.push(Notice { kind, text });
     }
 
@@ -552,7 +601,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
         }
         let Some(bounds) = self.backend.query_single_window(watch.id) else {
             events.push(TrackedWindowEvent::Closed);
-            self.watch = None;
+            self.set_watch(None);
             return;
         };
         let previous = watch.bounds;
@@ -599,14 +648,14 @@ impl<B: PlatformBackend> DesktopHost<B> {
                     .backend
                     .query_single_window(id)
                     .or_else(|| listed.map(|window| window.bounds));
-                self.watch = bounds.map(|bounds| Watch {
+                self.set_watch(bounds.map(|bounds| Watch {
                     id,
                     bounds,
                     sampled_ms: now,
                     moving_until_ms: 0,
-                });
+                }));
             }
-            ShellRequest::UnwatchWindow => self.watch = None,
+            ShellRequest::UnwatchWindow => self.set_watch(None),
             ShellRequest::PollFullscreenWindow {
                 window_id,
                 interval_ms,
@@ -621,6 +670,12 @@ impl<B: PlatformBackend> DesktopHost<B> {
             ShellRequest::StopFullscreenPoll => self.fullscreen_poll = None,
             ShellRequest::ClearStuckHold => {}
         }
+    }
+
+    fn set_watch(&mut self, watch: Option<Watch>) {
+        self.backend
+            .watch_window(watch.as_ref().map(|watch| watch.id));
+        self.watch = watch;
     }
 
     fn next_wake(&self, engine: Option<u64>, clock: HostClock) -> Option<u64> {

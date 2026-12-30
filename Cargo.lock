@@ -30,6 +30,7 @@ dependencies = [
  "pet-render",
  "serde",
  "serde_json",
+ "windows-sys",
 ]
 
 [[package]]

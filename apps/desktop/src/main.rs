@@ -1,5 +1,5 @@
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pet_core::{DisplayInfo, Rect};
 use pet_desktop::backend::host_convention;
@@ -18,8 +18,14 @@ Usage: pet-desktop <OPTION>
   --print-paths   Show where local data is stored
   --check-config  Load the settings without changing them
   --smoke-mock    Run the host against an in-memory backend in a temporary folder
+  --smoke-native [SECONDS]
+                  Run the native window host in a temporary folder, then exit (default 2)
+  --run           Show the pet (also the default without an option)
 
-The native window mode is not part of this build yet.";
+The native window mode is available on macOS and Windows.";
+
+const DEFAULT_SMOKE_SECONDS: u64 = 2;
+const MAX_SMOKE_SECONDS: u64 = 3_600;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -35,10 +41,13 @@ fn main() -> ExitCode {
         ["--print-paths"] => data_paths().map(|paths| print_paths(&paths)),
         ["--check-config"] => data_paths().map(|paths| check_config(&paths)),
         ["--smoke-mock"] => smoke_mock(),
-        _ => {
-            eprintln!("{HELP}");
-            return ExitCode::from(2);
-        }
+        ["--smoke-native"] => native::smoke(Duration::from_secs(DEFAULT_SMOKE_SECONDS)),
+        ["--smoke-native", seconds] => match smoke_duration(seconds) {
+            Some(duration) => native::smoke(duration),
+            None => return usage(),
+        },
+        [] | ["--run"] => native::run(),
+        _ => return usage(),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -46,6 +55,57 @@ fn main() -> ExitCode {
             eprintln!("error: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+fn usage() -> ExitCode {
+    eprintln!("{HELP}");
+    ExitCode::from(2)
+}
+
+fn smoke_duration(seconds: &str) -> Option<Duration> {
+    let seconds = seconds.parse().ok()?;
+    (1..=MAX_SMOKE_SECONDS)
+        .contains(&seconds)
+        .then(|| Duration::from_secs(seconds))
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod native {
+    use std::time::Duration;
+
+    use pet_desktop::native;
+    #[cfg(target_os = "macos")]
+    use pet_desktop::platform_macos::MacBackend as Backend;
+    #[cfg(target_os = "windows")]
+    use pet_desktop::platform_windows::WindowsBackend as Backend;
+
+    pub fn run() -> Result<(), String> {
+        native::run(Backend::new, super::data_paths()?)
+    }
+
+    pub fn smoke(duration: Duration) -> Result<(), String> {
+        let report = native::smoke(Backend::new, duration)?;
+        let json = serde_json::to_string(&report).map_err(|error| error.to_string())?;
+        println!("{json}");
+        Ok(())
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+mod native {
+    use std::time::Duration;
+
+    const UNSUPPORTED: &str =
+        "the native window mode is available on macOS and Windows only; try --smoke-mock";
+
+    pub fn run() -> Result<(), String> {
+        println!("{UNSUPPORTED}");
+        Ok(())
+    }
+
+    pub fn smoke(_duration: Duration) -> Result<(), String> {
+        Err(UNSUPPORTED.to_string())
     }
 }
 

@@ -1,7 +1,9 @@
 use pet_core::{DisplayInfo, PlatformConvention, Rect, StepOutput, WindowSnapshot};
 use pet_render::PetVisualFrame;
 
-use crate::backend::{CursorSample, HotkeyRegistrationResult, PlatformBackend, PlatformEvent};
+use crate::backend::{
+    CursorSample, HotkeyRegistrationResult, PlatformBackend, PlatformEnvironment, PlatformEvent,
+};
 
 #[derive(Debug)]
 pub struct MockBackend {
@@ -15,6 +17,8 @@ pub struct MockBackend {
     pub last_frame: Option<PetVisualFrame>,
     pub capture_exclusion: Option<bool>,
     pub settings_opened: u32,
+    pub environment: PlatformEnvironment,
+    pub watched: Option<u64>,
 }
 
 impl MockBackend {
@@ -30,6 +34,8 @@ impl MockBackend {
             last_frame: None,
             capture_exclusion: None,
             settings_opened: 0,
+            environment: PlatformEnvironment::default(),
+            watched: None,
         }
     }
 }
@@ -85,5 +91,13 @@ impl PlatformBackend for MockBackend {
 
     fn drain_platform_events(&mut self) -> Vec<PlatformEvent> {
         std::mem::take(&mut self.events)
+    }
+
+    fn query_environment(&mut self) -> PlatformEnvironment {
+        self.environment
+    }
+
+    fn watch_window(&mut self, window_id: Option<u64>) {
+        self.watched = window_id;
     }
 }

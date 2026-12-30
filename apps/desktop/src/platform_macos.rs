@@ -1,0 +1,1249 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ffi::{c_char, c_ulong, c_void, CStr};
+use std::mem::size_of;
+use std::ptr::{null, null_mut};
+use std::time::{Duration, Instant};
+
+use pet_core::{
+    covers_work_area, dock_rect_from, DisplayInfo, FullscreenGuard, FullscreenSignal, InputEvent,
+    PlatformConvention, Point, Rect, StepOutput, WindowSnapshot,
+};
+use pet_render::{rasterize_frame, PetVisualFrame};
+
+use crate::backend::{
+    CursorSample, HotkeyId, HotkeyRegistrationResult, PlatformBackend, PlatformEnvironment,
+    PlatformEvent,
+};
+use crate::native::{hit_rect, picture_rect, premultiply, raster_side, NativeShell, RenderGate};
+use crate::shortcut::parse_shortcut;
+
+type CfRef = *const c_void;
+type Id = *mut c_void;
+type Sel = *mut c_void;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct CgPoint {
+    x: f64,
+    y: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct CgSize {
+    width: f64,
+    height: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct CgRect {
+    origin: CgPoint,
+    size: CgSize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct EdgeInsets {
+    top: f64,
+    left: f64,
+    bottom: f64,
+    right: f64,
+}
+
+#[repr(C)]
+struct EventTypeSpec {
+    class: u32,
+    kind: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct HotKeyId {
+    signature: u32,
+    id: u32,
+}
+
+type HotKeyHandler = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i32;
+
+const UTF8: u32 = 0x0800_0100;
+const CF_NUMBER_SINT64: isize = 4;
+const CF_NUMBER_FLOAT64: isize = 6;
+const LIST_ON_SCREEN_ONLY: u32 = 1;
+const LIST_INCLUDING_WINDOW: u32 = 8;
+const LIST_EXCLUDE_DESKTOP: u32 = 16;
+const DOCK_LAYER: i64 = 20;
+const MENU_BAR_LAYER: i64 = 24;
+const MAXIMIZED_TOLERANCE: f32 = 8.0;
+const HELPER_OWNERS: [&str; 8] = [
+    "Window Server",
+    "SystemUIServer",
+    "Control Center",
+    "Notification Center",
+    "Spotlight",
+    "Dock",
+    "UniversalControl",
+    "UserNotificationCenter",
+];
+
+const ACTIVATION_POLICY_REGULAR: isize = 0;
+const ACTIVATION_POLICY_ACCESSORY: isize = 1;
+const STYLE_NONACTIVATING_PANEL: usize = 1 << 7;
+const BACKING_BUFFERED: usize = 2;
+const FLOATING_WINDOW_LEVEL: isize = 3;
+const BEHAVIOR_ALL_SPACES_STATIONARY_NO_FULLSCREEN: usize = 1 | (1 << 4) | (1 << 9);
+const ANIMATION_BEHAVIOR_NONE: isize = 2;
+const EVENT_LEFT_DOWN: usize = 1;
+const EVENT_LEFT_UP: usize = 2;
+const EVENT_RIGHT_UP: usize = 4;
+const EVENT_APPLICATION_DEFINED: usize = 15;
+const EVENT_MASK_ANY: usize = usize::MAX;
+
+const SESSION_STATE_COMBINED: i32 = 0;
+const MOUSE_BUTTON_LEFT: u32 = 0;
+const FLAG_MASK_SHIFT: u64 = 0x0002_0000;
+const ANY_INPUT_EVENT: u32 = u32::MAX;
+const ALPHA_PREMULTIPLIED_LAST: u32 = 1;
+
+const HOTKEY_SIGNATURE: u32 = u32::from_be_bytes(*b"d2pt");
+const EVENT_CLASS_KEYBOARD: u32 = u32::from_be_bytes(*b"keyb");
+const EVENT_HOTKEY_PRESSED: u32 = 5;
+const PARAM_DIRECT_OBJECT: u32 = u32::from_be_bytes(*b"----");
+const TYPE_HOTKEY_ID: u32 = u32::from_be_bytes(*b"hkid");
+const HOTKEY_EXCLUSIVE: u32 = 1;
+const SUMMON_ID: u32 = 1;
+const HIDE_ID: u32 = 2;
+
+const INPUT_CLOCK_BASE_MS: u64 = 1 << 40;
+const ENVIRONMENT_TTL: Duration = Duration::from_secs(5);
+const FULLSCREEN_SETTLE: Duration = Duration::from_millis(700);
+const FULLSCREEN_RECHECK: Duration = Duration::from_secs(1);
+const ACTIVE_WINDOW_INTERVAL: Duration = Duration::from_millis(500);
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    static kCFRunLoopDefaultMode: CfRef;
+    fn CFRelease(value: CfRef);
+    fn CFArrayGetCount(array: CfRef) -> isize;
+    fn CFArrayGetValueAtIndex(array: CfRef, index: isize) -> CfRef;
+    fn CFDictionaryGetValue(dictionary: CfRef, key: CfRef) -> CfRef;
+    fn CFBooleanGetValue(boolean: CfRef) -> u8;
+    fn CFNumberGetValue(number: CfRef, kind: isize, out: *mut c_void) -> u8;
+    fn CFStringGetCString(string: CfRef, buffer: *mut c_char, size: isize, encoding: u32) -> u8;
+    fn CFStringCreateWithCString(allocator: CfRef, text: *const c_char, encoding: u32) -> CfRef;
+    fn CFUUIDCreateString(allocator: CfRef, uuid: CfRef) -> CfRef;
+    fn CFDataCreate(allocator: CfRef, bytes: *const u8, length: isize) -> CfRef;
+    fn CFTimeZoneCopySystem() -> CfRef;
+    fn CFTimeZoneGetSecondsFromGMT(zone: CfRef, at: f64) -> f64;
+    fn CFAbsoluteTimeGetCurrent() -> f64;
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    static kCGWindowNumber: CfRef;
+    static kCGWindowOwnerName: CfRef;
+    static kCGWindowOwnerPID: CfRef;
+    static kCGWindowLayer: CfRef;
+    static kCGWindowAlpha: CfRef;
+    static kCGWindowBounds: CfRef;
+    static kCGWindowIsOnscreen: CfRef;
+    fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> CfRef;
+    fn CGRectMakeWithDictionaryRepresentation(dictionary: CfRef, rect: *mut CgRect) -> bool;
+    fn CGDisplayBounds(display: u32) -> CgRect;
+    fn CGMainDisplayID() -> u32;
+    fn CGEventSourceButtonState(state: i32, button: u32) -> bool;
+    fn CGEventSourceFlagsState(state: i32) -> u64;
+    fn CGEventSourceSecondsSinceLastEventType(state: i32, event_type: u32) -> f64;
+    fn CGDataProviderCreateWithCFData(data: CfRef) -> CfRef;
+    fn CGColorSpaceCreateDeviceRGB() -> CfRef;
+    fn CGImageCreate(
+        width: usize,
+        height: usize,
+        bits_per_component: usize,
+        bits_per_pixel: usize,
+        bytes_per_row: usize,
+        space: CfRef,
+        bitmap_info: u32,
+        provider: CfRef,
+        decode: *const f64,
+        should_interpolate: bool,
+        intent: i32,
+    ) -> CfRef;
+}
+
+#[link(name = "ColorSync", kind = "framework")]
+extern "C" {
+    fn CGDisplayCreateUUIDFromDisplayID(display: u32) -> CfRef;
+}
+
+#[link(name = "IOKit", kind = "framework")]
+extern "C" {
+    fn IOPSCopyPowerSourcesInfo() -> CfRef;
+    fn IOPSGetProvidingPowerSourceType(snapshot: CfRef) -> CfRef;
+}
+
+#[link(name = "AppKit", kind = "framework")]
+extern "C" {
+    static NSApplicationDidChangeScreenParametersNotification: Id;
+    static NSWorkspaceDidWakeNotification: Id;
+    static NSWorkspaceDidActivateApplicationNotification: Id;
+    static NSWorkspaceActiveSpaceDidChangeNotification: Id;
+    static NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification: Id;
+}
+
+#[link(name = "QuartzCore", kind = "framework")]
+extern "C" {}
+
+#[link(name = "Carbon", kind = "framework")]
+extern "C" {
+    fn GetApplicationEventTarget() -> *mut c_void;
+    fn InstallEventHandler(
+        target: *mut c_void,
+        handler: HotKeyHandler,
+        type_count: c_ulong,
+        types: *const EventTypeSpec,
+        user_data: *mut c_void,
+        out: *mut *mut c_void,
+    ) -> i32;
+    fn RemoveEventHandler(handler: *mut c_void) -> i32;
+    fn RegisterEventHotKey(
+        key_code: u32,
+        modifiers: u32,
+        id: HotKeyId,
+        target: *mut c_void,
+        options: u32,
+        out: *mut *mut c_void,
+    ) -> i32;
+    fn UnregisterEventHotKey(hotkey: *mut c_void) -> i32;
+    fn GetEventParameter(
+        event: *mut c_void,
+        name: u32,
+        desired_type: u32,
+        actual_type: *mut u32,
+        buffer_size: c_ulong,
+        actual_size: *mut c_ulong,
+        out: *mut c_void,
+    ) -> i32;
+}
+
+#[link(name = "objc")]
+extern "C" {
+    fn objc_getClass(name: *const c_char) -> Id;
+    fn sel_registerName(name: *const c_char) -> Sel;
+    fn objc_msgSend();
+    #[cfg(target_arch = "x86_64")]
+    fn objc_msgSend_stret();
+    fn objc_allocateClassPair(superclass: Id, name: *const c_char, extra_bytes: usize) -> Id;
+    fn objc_registerClassPair(class: Id);
+    fn class_addMethod(class: Id, name: Sel, method: *const c_void, types: *const c_char) -> bool;
+    fn objc_autoreleasePoolPush() -> *mut c_void;
+    fn objc_autoreleasePoolPop(pool: *mut c_void);
+}
+
+macro_rules! msg {
+    ($receiver:expr, $selector:literal $(, $argument:expr => $kind:ty)*; $result:ty) => {{
+        let function: unsafe extern "C" fn(Id, Sel $(, $kind)*) -> $result =
+            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        function($receiver, sel_registerName($selector.as_ptr()) $(, $argument)*)
+    }};
+}
+
+struct Owned(CfRef);
+
+impl Owned {
+    fn new(value: CfRef) -> Option<Self> {
+        (!value.is_null()).then_some(Self(value))
+    }
+}
+
+impl Drop for Owned {
+    fn drop(&mut self) {
+        unsafe { CFRelease(self.0) }
+    }
+}
+
+struct Pool(*mut c_void);
+
+impl Pool {
+    fn new() -> Self {
+        Self(unsafe { objc_autoreleasePoolPush() })
+    }
+}
+
+impl Drop for Pool {
+    fn drop(&mut self) {
+        unsafe { objc_autoreleasePoolPop(self.0) }
+    }
+}
+
+#[derive(Default)]
+struct Signals {
+    events: Vec<PlatformEvent>,
+    screens_changed: bool,
+    front_changed: bool,
+    environment_changed: bool,
+}
+
+thread_local! {
+    static SIGNALS: RefCell<Signals> = RefCell::default();
+}
+
+unsafe fn class(name: &CStr) -> Id {
+    objc_getClass(name.as_ptr())
+}
+
+#[cfg(target_arch = "aarch64")]
+unsafe fn send_struct<R>(receiver: Id, selector: &CStr) -> R {
+    let function: unsafe extern "C" fn(Id, Sel) -> R =
+        std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+    function(receiver, sel_registerName(selector.as_ptr()))
+}
+
+#[cfg(target_arch = "x86_64")]
+unsafe fn send_struct<R>(receiver: Id, selector: &CStr) -> R {
+    let function: unsafe extern "C" fn(*mut R, Id, Sel) =
+        std::mem::transmute(objc_msgSend_stret as unsafe extern "C" fn());
+    let mut out = std::mem::MaybeUninit::<R>::uninit();
+    function(
+        out.as_mut_ptr(),
+        receiver,
+        sel_registerName(selector.as_ptr()),
+    );
+    out.assume_init()
+}
+
+unsafe fn application() -> Id {
+    msg!(class(c"NSApplication"), c"sharedApplication"; Id)
+}
+
+unsafe fn workspace() -> Id {
+    msg!(class(c"NSWorkspace"), c"sharedWorkspace"; Id)
+}
+
+unsafe fn post_wake() {
+    let _pool = Pool::new();
+    let event: Id = msg!(
+        class(c"NSEvent"),
+        c"otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:",
+        EVENT_APPLICATION_DEFINED => usize,
+        CgPoint::default() => CgPoint,
+        0 => usize,
+        0.0 => f64,
+        0 => isize,
+        null_mut() => Id,
+        0 => i16,
+        0 => isize,
+        0 => isize;
+        Id
+    );
+    msg!(application(), c"postEvent:atStart:", event => Id, false => bool; ());
+}
+
+fn signal(apply: impl FnOnce(&mut Signals)) {
+    SIGNALS.with(|signals| apply(&mut signals.borrow_mut()));
+    unsafe { post_wake() }
+}
+
+unsafe extern "C" fn screens_changed(_: Id, _: Sel, _: Id) {
+    signal(|signals| signals.screens_changed = true);
+}
+
+unsafe extern "C" fn system_woke(_: Id, _: Sel, _: Id) {
+    signal(|signals| {
+        signals.events.push(PlatformEvent::SleepResumed);
+        signals.screens_changed = true;
+        signals.environment_changed = true;
+    });
+}
+
+unsafe extern "C" fn front_changed(_: Id, _: Sel, _: Id) {
+    signal(|signals| signals.front_changed = true);
+}
+
+unsafe extern "C" fn accessibility_changed(_: Id, _: Sel, _: Id) {
+    signal(|signals| signals.environment_changed = true);
+}
+
+unsafe extern "C" fn hotkey_pressed(
+    _next: *mut c_void,
+    event: *mut c_void,
+    _data: *mut c_void,
+) -> i32 {
+    let mut hotkey = HotKeyId::default();
+    let status = GetEventParameter(
+        event,
+        PARAM_DIRECT_OBJECT,
+        TYPE_HOTKEY_ID,
+        null_mut(),
+        size_of::<HotKeyId>() as c_ulong,
+        null_mut(),
+        (&mut hotkey as *mut HotKeyId).cast(),
+    );
+    let pressed = match (status, hotkey.signature, hotkey.id) {
+        (0, HOTKEY_SIGNATURE, SUMMON_ID) => HotkeyId::Summon,
+        (0, HOTKEY_SIGNATURE, HIDE_ID) => HotkeyId::Hide,
+        _ => return 0,
+    };
+    signal(|signals| signals.events.push(PlatformEvent::Hotkey(pressed)));
+    0
+}
+
+unsafe fn observer_class() -> Id {
+    let existing = class(c"Desk2petObserver");
+    if !existing.is_null() {
+        return existing;
+    }
+    let created = objc_allocateClassPair(class(c"NSObject"), c"Desk2petObserver".as_ptr(), 0);
+    let methods: [(&CStr, unsafe extern "C" fn(Id, Sel, Id)); 4] = [
+        (c"screensChanged:", screens_changed),
+        (c"systemWoke:", system_woke),
+        (c"frontChanged:", front_changed),
+        (c"accessibilityChanged:", accessibility_changed),
+    ];
+    for (selector, method) in methods {
+        class_addMethod(
+            created,
+            sel_registerName(selector.as_ptr()),
+            method as *const c_void,
+            c"v@:@".as_ptr(),
+        );
+    }
+    objc_registerClassPair(created);
+    created
+}
+
+unsafe fn observe() -> Id {
+    let observer: Id = msg!(msg!(observer_class(), c"alloc"; Id), c"init"; Id);
+    let local: Id = msg!(class(c"NSNotificationCenter"), c"defaultCenter"; Id);
+    let shared: Id = msg!(workspace(), c"notificationCenter"; Id);
+    let subscriptions: [(Id, &CStr, Id); 5] = [
+        (
+            local,
+            c"screensChanged:",
+            NSApplicationDidChangeScreenParametersNotification,
+        ),
+        (shared, c"systemWoke:", NSWorkspaceDidWakeNotification),
+        (
+            shared,
+            c"frontChanged:",
+            NSWorkspaceDidActivateApplicationNotification,
+        ),
+        (
+            shared,
+            c"frontChanged:",
+            NSWorkspaceActiveSpaceDidChangeNotification,
+        ),
+        (
+            shared,
+            c"accessibilityChanged:",
+            NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
+        ),
+    ];
+    for (center, selector, name) in subscriptions {
+        msg!(
+            center,
+            c"addObserver:selector:name:object:",
+            observer => Id,
+            sel_registerName(selector.as_ptr()) => Sel,
+            name => Id,
+            null_mut() => Id;
+            ()
+        );
+    }
+    observer
+}
+
+unsafe fn text(string: CfRef) -> String {
+    let mut buffer = [0 as c_char; 512];
+    if string.is_null()
+        || CFStringGetCString(string, buffer.as_mut_ptr(), buffer.len() as isize, UTF8) == 0
+    {
+        return String::new();
+    }
+    CStr::from_ptr(buffer.as_ptr())
+        .to_string_lossy()
+        .into_owned()
+}
+
+unsafe fn integer(dictionary: CfRef, key: CfRef) -> Option<i64> {
+    let number = CFDictionaryGetValue(dictionary, key);
+    let mut out = 0i64;
+    let read = !number.is_null()
+        && CFNumberGetValue(number, CF_NUMBER_SINT64, (&mut out as *mut i64).cast()) != 0;
+    read.then_some(out)
+}
+
+unsafe fn float(dictionary: CfRef, key: CfRef) -> Option<f64> {
+    let number = CFDictionaryGetValue(dictionary, key);
+    let mut out = 0f64;
+    let read = !number.is_null()
+        && CFNumberGetValue(number, CF_NUMBER_FLOAT64, (&mut out as *mut f64).cast()) != 0;
+    read.then_some(out)
+}
+
+fn to_rect(rect: CgRect) -> Rect {
+    Rect::new(
+        rect.origin.x as f32,
+        rect.origin.y as f32,
+        rect.size.width as f32,
+        rect.size.height as f32,
+    )
+}
+
+unsafe fn bounds_of(dictionary: CfRef) -> Option<Rect> {
+    let value = CFDictionaryGetValue(dictionary, kCGWindowBounds);
+    let mut rect = CgRect::default();
+    let read = !value.is_null() && CGRectMakeWithDictionaryRepresentation(value, &mut rect);
+    read.then(|| to_rect(rect))
+}
+
+struct RawWindow {
+    id: u64,
+    owner_name: String,
+    pid: i64,
+    layer: i64,
+    alpha: f32,
+    bounds: Rect,
+}
+
+fn raw_windows() -> Vec<RawWindow> {
+    unsafe {
+        let Some(list) = Owned::new(CGWindowListCopyWindowInfo(
+            LIST_ON_SCREEN_ONLY | LIST_EXCLUDE_DESKTOP,
+            0,
+        )) else {
+            return Vec::new();
+        };
+        (0..CFArrayGetCount(list.0))
+            .filter_map(|index| {
+                let entry = CFArrayGetValueAtIndex(list.0, index);
+                Some(RawWindow {
+                    id: integer(entry, kCGWindowNumber)? as u64,
+                    owner_name: text(CFDictionaryGetValue(entry, kCGWindowOwnerName)),
+                    pid: integer(entry, kCGWindowOwnerPID)?,
+                    layer: integer(entry, kCGWindowLayer)?,
+                    alpha: float(entry, kCGWindowAlpha)? as f32,
+                    bounds: bounds_of(entry)?,
+                })
+            })
+            .collect()
+    }
+}
+
+fn window_bounds(id: u64) -> Option<Rect> {
+    let id = u32::try_from(id).ok()?;
+    unsafe {
+        let list = Owned::new(CGWindowListCopyWindowInfo(LIST_INCLUDING_WINDOW, id))?;
+        (0..CFArrayGetCount(list.0))
+            .map(|index| CFArrayGetValueAtIndex(list.0, index))
+            .find(|&entry| integer(entry, kCGWindowNumber) == Some(i64::from(id)))
+            .filter(|&entry| {
+                let on_screen = CFDictionaryGetValue(entry, kCGWindowIsOnscreen);
+                !on_screen.is_null() && CFBooleanGetValue(on_screen) != 0
+            })
+            .and_then(|entry| bounds_of(entry))
+    }
+}
+
+unsafe fn display_uuid(display: u32) -> String {
+    Owned::new(CGDisplayCreateUUIDFromDisplayID(display))
+        .and_then(|uuid| Owned::new(CFUUIDCreateString(null(), uuid.0)))
+        .map(|string| text(string.0))
+        .unwrap_or_else(|| format!("cg-{display}"))
+}
+
+fn screens() -> Vec<DisplayInfo> {
+    let _pool = Pool::new();
+    unsafe {
+        let screens: Id = msg!(class(c"NSScreen"), c"screens"; Id);
+        let count = msg!(screens, c"count"; usize);
+        let Some(key) = Owned::new(CFStringCreateWithCString(
+            null(),
+            c"NSScreenNumber".as_ptr(),
+            UTF8,
+        )) else {
+            return Vec::new();
+        };
+        let mut primary_height = 0.0;
+        let mut result = Vec::with_capacity(count);
+        for index in 0..count {
+            let screen: Id = msg!(screens, c"objectAtIndex:", index => usize; Id);
+            let frame: CgRect = send_struct(screen, c"frame");
+            let visible: CgRect = send_struct(screen, c"visibleFrame");
+            let insets: EdgeInsets = send_struct(screen, c"safeAreaInsets");
+            let scale = msg!(screen, c"backingScaleFactor"; f64);
+            let refresh = msg!(screen, c"maximumFramesPerSecond"; isize);
+            let description: Id = msg!(screen, c"deviceDescription"; Id);
+            let number: Id = msg!(description, c"objectForKey:", key.0 => CfRef; Id);
+            let display = msg!(number, c"unsignedIntValue"; u32);
+            if index == 0 {
+                primary_height = frame.size.height;
+            }
+            let work_area = Rect::new(
+                visible.origin.x as f32,
+                (primary_height - visible.origin.y - visible.size.height) as f32,
+                visible.size.width as f32,
+                visible.size.height as f32,
+            );
+            result.push(DisplayInfo {
+                display_id: display_uuid(display),
+                frame: to_rect(CGDisplayBounds(display)),
+                work_area,
+                dock_rect: None,
+                scale_factor: scale as f32,
+                refresh_hz: refresh as f32,
+                is_primary: display == CGMainDisplayID(),
+                notch_inset_top: insets.top as f32,
+            });
+        }
+        result
+    }
+}
+
+fn displays_and_menu_bar(raw: &[RawWindow]) -> (Vec<DisplayInfo>, bool) {
+    let mut displays = screens();
+    let mut menu_bar_visible = false;
+    let dock_windows: Vec<Rect> = raw
+        .iter()
+        .filter(|w| w.owner_name == "Dock" && w.layer == DOCK_LAYER)
+        .map(|w| w.bounds)
+        .collect();
+    for display in &mut displays {
+        let menu_bar = raw.iter().find(|w| {
+            w.owner_name == "Window Server"
+                && w.layer == MENU_BAR_LAYER
+                && w.bounds.x == display.frame.x
+                && w.bounds.y == display.frame.y
+                && w.bounds.width == display.frame.width
+        });
+        if let Some(bar) = menu_bar {
+            menu_bar_visible |= display.is_primary;
+            let top = display.work_area.top().max(bar.bounds.bottom());
+            display.work_area.height = display.work_area.bottom() - top;
+            display.work_area.y = top;
+        }
+        display.dock_rect =
+            dock_rect_from(&display.frame, &display.work_area, &dock_windows).map(|(rect, _)| rect);
+    }
+    (displays, menu_bar_visible)
+}
+
+fn is_regular_process(pid: i64, cache: &mut HashMap<i64, bool>) -> bool {
+    *cache.entry(pid).or_insert_with(|| unsafe {
+        let _pool = Pool::new();
+        let app: Id = msg!(
+            class(c"NSRunningApplication"),
+            c"runningApplicationWithProcessIdentifier:",
+            pid as i32 => i32;
+            Id
+        );
+        !app.is_null() && msg!(app, c"activationPolicy"; isize) == ACTIVATION_POLICY_REGULAR
+    })
+}
+
+fn snapshot_windows(raw: Vec<RawWindow>, displays: &[DisplayInfo]) -> Vec<WindowSnapshot> {
+    let own_pid = i64::from(std::process::id());
+    let mut regular = HashMap::new();
+    raw.into_iter()
+        .enumerate()
+        .map(|(z_order, window)| {
+            let regular_process = is_regular_process(window.pid, &mut regular);
+            let covers_screen = displays
+                .iter()
+                .any(|d| window.bounds.overlap_area(&d.frame) >= d.frame.width * d.frame.height);
+            let system_overlay = !regular_process && window.layer > 0 && covers_screen;
+            let server_owned = window.owner_name == "Window Server";
+            WindowSnapshot {
+                id: window.id,
+                bounds: window.bounds,
+                z_order,
+                is_visible: true,
+                is_minimized: false,
+                is_maximized: covers_work_area(&window.bounds, displays, MAXIMIZED_TOLERANCE),
+                is_transparent: system_overlay,
+                alpha: window.alpha,
+                is_click_through: server_owned && window.layer != MENU_BAR_LAYER,
+                is_on_current_desktop: true,
+                is_self: window.pid == own_pid,
+                is_regular_app: regular_process
+                    && window.layer == 0
+                    && !HELPER_OWNERS.contains(&window.owner_name.as_str()),
+                is_cloaked: false,
+                owner_name: window.owner_name,
+            }
+        })
+        .collect()
+}
+
+fn main_display_height() -> f64 {
+    unsafe { CGDisplayBounds(CGMainDisplayID()).size.height }
+}
+
+struct Panel {
+    window: Id,
+    frame: Option<Rect>,
+    shown: bool,
+}
+
+impl Panel {
+    unsafe fn new(ignores_mouse: bool) -> Result<Self, String> {
+        let allocated: Id = msg!(class(c"NSPanel"), c"alloc"; Id);
+        let window: Id = msg!(
+            allocated,
+            c"initWithContentRect:styleMask:backing:defer:",
+            CgRect { origin: CgPoint::default(), size: CgSize { width: 1.0, height: 1.0 } } => CgRect,
+            STYLE_NONACTIVATING_PANEL => usize,
+            BACKING_BUFFERED => usize,
+            false => bool;
+            Id
+        );
+        if window.is_null() {
+            return Err("cannot create the pet window".to_string());
+        }
+        let clear: Id = msg!(class(c"NSColor"), c"clearColor"; Id);
+        msg!(window, c"setReleasedWhenClosed:", false => bool; ());
+        msg!(window, c"setOpaque:", false => bool; ());
+        msg!(window, c"setBackgroundColor:", clear => Id; ());
+        msg!(window, c"setHasShadow:", false => bool; ());
+        msg!(window, c"setIgnoresMouseEvents:", ignores_mouse => bool; ());
+        msg!(window, c"setHidesOnDeactivate:", false => bool; ());
+        msg!(window, c"setLevel:", FLOATING_WINDOW_LEVEL => isize; ());
+        msg!(
+            window,
+            c"setCollectionBehavior:",
+            BEHAVIOR_ALL_SPACES_STATIONARY_NO_FULLSCREEN => usize;
+            ()
+        );
+        msg!(window, c"setAnimationBehavior:", ANIMATION_BEHAVIOR_NONE => isize; ());
+        Ok(Self {
+            window,
+            frame: None,
+            shown: false,
+        })
+    }
+
+    fn place(&mut self, rect: Rect) {
+        if self.frame == Some(rect) {
+            return;
+        }
+        self.frame = Some(rect);
+        let frame = CgRect {
+            origin: CgPoint {
+                x: f64::from(rect.x),
+                y: main_display_height() - f64::from(rect.bottom()),
+            },
+            size: CgSize {
+                width: f64::from(rect.width),
+                height: f64::from(rect.height),
+            },
+        };
+        unsafe {
+            msg!(self.window, c"setFrame:display:", frame => CgRect, false => bool; ());
+        }
+    }
+
+    fn show(&mut self) {
+        if !std::mem::replace(&mut self.shown, true) {
+            unsafe { msg!(self.window, c"orderFrontRegardless"; ()) }
+        }
+    }
+
+    fn hide(&mut self) {
+        if std::mem::replace(&mut self.shown, false) {
+            unsafe { msg!(self.window, c"orderOut:", null_mut() => Id; ()) }
+        }
+    }
+}
+
+impl Drop for Panel {
+    fn drop(&mut self) {
+        let _pool = Pool::new();
+        self.hide();
+        unsafe {
+            msg!(self.window, c"close"; ());
+            msg!(self.window, c"release"; ());
+        }
+    }
+}
+
+#[derive(Default)]
+struct FullscreenWatch {
+    front: (i32, usize),
+    next: Option<Instant>,
+    covering: bool,
+}
+
+impl FullscreenWatch {
+    fn check(&mut self, front: (i32, usize), notified: bool) -> Option<PlatformEvent> {
+        let now = Instant::now();
+        let changed = notified || front != self.front;
+        if !changed && self.next.is_none_or(|at| now < at) {
+            return None;
+        }
+        self.front = front;
+        let raw = raw_windows();
+        let (displays, menu_bar_visible) = displays_and_menu_bar(&raw);
+        let windows = snapshot_windows(raw, &displays);
+        let mut guard = FullscreenGuard::new();
+        guard.evaluate_borderless_fullscreen(&windows, &displays, menu_bar_visible);
+        let covering = guard.is_hidden();
+        self.next = if changed {
+            Some(now + FULLSCREEN_SETTLE)
+        } else {
+            covering.then(|| now + FULLSCREEN_RECHECK)
+        };
+        let was_covering = std::mem::replace(&mut self.covering, covering);
+        (covering || was_covering).then_some(PlatformEvent::Fullscreen(
+            FullscreenSignal::Borderless {
+                windows,
+                menu_bar_visible,
+            },
+        ))
+    }
+}
+
+unsafe fn image(frame: &PetVisualFrame, side: u32) -> Option<Owned> {
+    let buffer = rasterize_frame(frame, side, side);
+    let bytes = premultiply(&buffer.data, false);
+    let data = Owned::new(CFDataCreate(null(), bytes.as_ptr(), bytes.len() as isize))?;
+    let provider = Owned::new(CGDataProviderCreateWithCFData(data.0))?;
+    let space = Owned::new(CGColorSpaceCreateDeviceRGB())?;
+    Owned::new(CGImageCreate(
+        buffer.width as usize,
+        buffer.height as usize,
+        8,
+        32,
+        buffer.width as usize * 4,
+        space.0,
+        ALPHA_PREMULTIPLIED_LAST,
+        provider.0,
+        null(),
+        false,
+        0,
+    ))
+}
+
+pub struct MacBackend {
+    observer: Id,
+    picture: Panel,
+    input: Panel,
+    layer: Id,
+    displays: Vec<DisplayInfo>,
+    announced: Vec<DisplayInfo>,
+    gate: RenderGate,
+    hotkeys: Vec<*mut c_void>,
+    hotkey_handler: *mut c_void,
+    clock: Instant,
+    environment: Option<(Instant, PlatformEnvironment)>,
+    fullscreen: FullscreenWatch,
+    active_window: Option<Rect>,
+    active_checked: Option<Instant>,
+    poll_hz: u16,
+    frames: u64,
+    settings_requests: u64,
+}
+
+impl MacBackend {
+    pub fn new() -> Result<Self, String> {
+        let _pool = Pool::new();
+        unsafe {
+            if !msg!(class(c"NSThread"), c"isMainThread"; bool) {
+                return Err("the native window mode must start on the main thread".to_string());
+            }
+            let app = application();
+            msg!(app, c"setActivationPolicy:", ACTIVATION_POLICY_ACCESSORY => isize; bool);
+            msg!(app, c"finishLaunching"; ());
+            let displays = displays_and_menu_bar(&raw_windows()).0;
+            if displays.is_empty() {
+                return Err("no displays found".to_string());
+            }
+            let picture = Panel::new(true)?;
+            let input = Panel::new(true)?;
+            let layer: Id = msg!(class(c"CALayer"), c"layer"; Id);
+            let view: Id = msg!(picture.window, c"contentView"; Id);
+            msg!(view, c"setLayer:", layer => Id; ());
+            msg!(view, c"setWantsLayer:", true => bool; ());
+            Ok(Self {
+                observer: observe(),
+                picture,
+                input,
+                layer,
+                announced: displays.clone(),
+                displays,
+                gate: RenderGate::default(),
+                hotkeys: Vec::new(),
+                hotkey_handler: null_mut(),
+                clock: Instant::now(),
+                environment: None,
+                fullscreen: FullscreenWatch::default(),
+                active_window: None,
+                active_checked: None,
+                poll_hz: 0,
+                frames: 0,
+                settings_requests: 0,
+            })
+        }
+    }
+
+    fn scale_of(&self, display_id: &str) -> f32 {
+        self.displays
+            .iter()
+            .find(|d| d.display_id == display_id)
+            .or_else(|| self.displays.iter().find(|d| d.is_primary))
+            .map_or(1.0, |d| d.scale_factor)
+    }
+
+    fn draw(&mut self, frame: &PetVisualFrame, side: u32, scale: f32) -> bool {
+        unsafe {
+            let Some(image) = image(frame, side) else {
+                return false;
+            };
+            let transaction = class(c"CATransaction");
+            msg!(transaction, c"begin"; ());
+            msg!(transaction, c"setDisableActions:", true => bool; ());
+            msg!(self.layer, c"setContentsScale:", f64::from(scale) => f64; ());
+            msg!(self.layer, c"setContents:", image.0 => CfRef; ());
+            msg!(transaction, c"commit"; ());
+            msg!(transaction, c"flush"; ());
+        }
+        true
+    }
+
+    fn unregister_hotkeys(&mut self) {
+        for hotkey in self.hotkeys.drain(..) {
+            unsafe {
+                UnregisterEventHotKey(hotkey);
+            }
+        }
+    }
+
+    fn install_hotkey_handler(&mut self) -> bool {
+        if !self.hotkey_handler.is_null() {
+            return true;
+        }
+        let pressed = EventTypeSpec {
+            class: EVENT_CLASS_KEYBOARD,
+            kind: EVENT_HOTKEY_PRESSED,
+        };
+        unsafe {
+            InstallEventHandler(
+                GetApplicationEventTarget(),
+                hotkey_pressed,
+                1,
+                &pressed,
+                null_mut(),
+                &mut self.hotkey_handler,
+            ) == 0
+        }
+    }
+
+    fn register_hotkey(&mut self, text: &str, id: u32) -> bool {
+        let Some(shortcut) = parse_shortcut(text) else {
+            return false;
+        };
+        let mut hotkey = null_mut();
+        let status = unsafe {
+            RegisterEventHotKey(
+                shortcut.mac_key_code(),
+                shortcut.carbon_modifiers(),
+                HotKeyId {
+                    signature: HOTKEY_SIGNATURE,
+                    id,
+                },
+                GetApplicationEventTarget(),
+                HOTKEY_EXCLUSIVE,
+                &mut hotkey,
+            )
+        };
+        if status != 0 {
+            return false;
+        }
+        self.hotkeys.push(hotkey);
+        true
+    }
+
+    fn watch_desktop(&mut self, notified: bool, events: &mut Vec<PlatformEvent>) {
+        let (pid, options) = unsafe {
+            let front: Id = msg!(workspace(), c"frontmostApplication"; Id);
+            let pid = if front.is_null() {
+                0
+            } else {
+                msg!(front, c"processIdentifier"; i32)
+            };
+            (
+                pid,
+                msg!(application(), c"currentSystemPresentationOptions"; usize),
+            )
+        };
+        let switched = notified || pid != self.fullscreen.front.0;
+        events.extend(self.fullscreen.check((pid, options), notified));
+        let due = self
+            .active_checked
+            .is_none_or(|at| at.elapsed() >= ACTIVE_WINDOW_INTERVAL);
+        if !switched && !due {
+            return;
+        }
+        self.active_checked = Some(Instant::now());
+        let active = raw_windows()
+            .into_iter()
+            .find(|w| w.pid == i64::from(pid) && w.layer == 0 && w.alpha > 0.0)
+            .map(|w| w.bounds);
+        if active != self.active_window {
+            self.active_window = active;
+            events.push(PlatformEvent::ActiveWindow(active));
+        }
+    }
+
+    unsafe fn route(&self, event: Id) {
+        let number = msg!(event, c"windowNumber"; isize);
+        if number != msg!(self.input.window, c"windowNumber"; isize) {
+            return;
+        }
+        let pointer = match msg!(event, c"type"; usize) {
+            EVENT_LEFT_DOWN => InputEvent::PrimaryDown,
+            EVENT_LEFT_UP => InputEvent::PrimaryUp,
+            EVENT_RIGHT_UP => InputEvent::SecondaryDown,
+            _ => return,
+        };
+        SIGNALS.with(|signals| {
+            signals
+                .borrow_mut()
+                .events
+                .push(PlatformEvent::Pointer(pointer));
+        });
+    }
+}
+
+impl Drop for MacBackend {
+    fn drop(&mut self) {
+        let _pool = Pool::new();
+        self.unregister_hotkeys();
+        unsafe {
+            if !self.hotkey_handler.is_null() {
+                RemoveEventHandler(self.hotkey_handler);
+            }
+            let local: Id = msg!(class(c"NSNotificationCenter"), c"defaultCenter"; Id);
+            let shared: Id = msg!(workspace(), c"notificationCenter"; Id);
+            msg!(local, c"removeObserver:", self.observer => Id; ());
+            msg!(shared, c"removeObserver:", self.observer => Id; ());
+            msg!(self.observer, c"release"; ());
+        }
+    }
+}
+
+impl PlatformBackend for MacBackend {
+    fn platform(&self) -> PlatformConvention {
+        PlatformConvention::MacOs
+    }
+
+    fn supports_capture_exclusion(&self) -> bool {
+        false
+    }
+
+    fn query_displays(&mut self) -> Vec<DisplayInfo> {
+        let displays = displays_and_menu_bar(&raw_windows()).0;
+        if !displays.is_empty() {
+            self.displays = displays;
+        }
+        self.displays.clone()
+    }
+
+    fn query_windows(&mut self) -> Vec<WindowSnapshot> {
+        let _pool = Pool::new();
+        let raw = raw_windows();
+        let (displays, _) = displays_and_menu_bar(&raw);
+        snapshot_windows(raw, &displays)
+    }
+
+    fn query_single_window(&mut self, window_id: u64) -> Option<Rect> {
+        window_bounds(window_id)
+    }
+
+    fn query_cursor_and_modifiers(&mut self) -> CursorSample {
+        let _pool = Pool::new();
+        unsafe {
+            let location = msg!(class(c"NSEvent"), c"mouseLocation"; CgPoint);
+            let since =
+                CGEventSourceSecondsSinceLastEventType(SESSION_STATE_COMBINED, ANY_INPUT_EVENT);
+            CursorSample {
+                pos: Point::new(
+                    location.x as f32,
+                    (main_display_height() - location.y) as f32,
+                ),
+                primary_down: CGEventSourceButtonState(SESSION_STATE_COMBINED, MOUSE_BUTTON_LEFT),
+                shift_down: CGEventSourceFlagsState(SESSION_STATE_COMBINED) & FLAG_MASK_SHIFT != 0,
+                last_system_input_ms: (INPUT_CLOCK_BASE_MS
+                    + self.clock.elapsed().as_millis() as u64)
+                    .saturating_sub((since * 1000.0) as u64),
+            }
+        }
+    }
+
+    fn register_hotkeys(
+        &mut self,
+        summon: Option<&str>,
+        hide: Option<&str>,
+    ) -> HotkeyRegistrationResult {
+        self.unregister_hotkeys();
+        let installed = self.install_hotkey_handler();
+        let mut conflicts = |text: Option<&str>, id| {
+            text.is_some_and(|text| !installed || !self.register_hotkey(text, id))
+        };
+        HotkeyRegistrationResult {
+            summon_conflict: conflicts(summon, SUMMON_ID),
+            hide_conflict: conflicts(hide, HIDE_ID),
+        }
+    }
+
+    fn apply_frame(&mut self, output: &StepOutput, frame: Option<&PetVisualFrame>) {
+        let _pool = Pool::new();
+        self.poll_hz = output.cursor_poll_hz;
+        let Some(frame) = frame.filter(|_| output.visible) else {
+            self.input.hide();
+            self.picture.hide();
+            self.gate.reset();
+            return;
+        };
+        let scale = self.scale_of(&output.display_id);
+        let side = raster_side(frame.size_px, scale);
+        if self.gate.admit(output, frame, side) {
+            if self.draw(frame, side, scale) {
+                self.frames += 1;
+            } else {
+                self.gate.reset();
+            }
+        }
+        self.picture
+            .place(picture_rect(output.position, frame.size_px));
+        self.picture.show();
+        if output.input_window_enabled {
+            self.input.place(hit_rect(output.position, frame.size_px));
+            unsafe {
+                msg!(self.input.window, c"setIgnoresMouseEvents:", false => bool; ());
+            }
+            self.input.show();
+        } else {
+            unsafe {
+                msg!(self.input.window, c"setIgnoresMouseEvents:", true => bool; ());
+            }
+            self.input.hide();
+        }
+    }
+
+    fn set_capture_exclusion(&mut self, _enabled: bool) {}
+
+    fn open_settings_window(&mut self) {
+        self.settings_requests += 1;
+    }
+
+    fn drain_platform_events(&mut self) -> Vec<PlatformEvent> {
+        let _pool = Pool::new();
+        let signals = SIGNALS.with(|signals| std::mem::take(&mut *signals.borrow_mut()));
+        let mut events = signals.events;
+        if signals.environment_changed {
+            self.environment = None;
+        }
+        if signals.screens_changed {
+            let displays = self.query_displays();
+            if displays != self.announced {
+                self.announced = displays;
+                events.push(PlatformEvent::DisplaysChanged);
+            }
+        }
+        self.watch_desktop(signals.front_changed, &mut events);
+        events
+    }
+
+    fn query_environment(&mut self) -> PlatformEnvironment {
+        if let Some((at, environment)) = self.environment {
+            if at.elapsed() < ENVIRONMENT_TTL {
+                return environment;
+            }
+        }
+        let _pool = Pool::new();
+        let environment = unsafe {
+            let on_battery = Owned::new(IOPSCopyPowerSourcesInfo()).is_some_and(|snapshot| {
+                text(IOPSGetProvidingPowerSourceType(snapshot.0)) == "Battery Power"
+            });
+            PlatformEnvironment {
+                on_battery,
+                reduced_motion: msg!(
+                    workspace(),
+                    c"accessibilityDisplayShouldReduceMotion";
+                    bool
+                ),
+            }
+        };
+        self.environment = Some((Instant::now(), environment));
+        environment
+    }
+}
+
+impl NativeShell for MacBackend {
+    const NAME: &'static str = "macos";
+
+    fn waker(&self) -> Box<dyn Fn() + Send> {
+        Box::new(|| unsafe { post_wake() })
+    }
+
+    fn wait(&mut self, timeout: Option<Duration>) {
+        let _pool = Pool::new();
+        unsafe {
+            let dates = class(c"NSDate");
+            let mut until: Id = match timeout {
+                Some(timeout) => msg!(
+                    dates,
+                    c"dateWithTimeIntervalSinceNow:",
+                    timeout.as_secs_f64() => f64;
+                    Id
+                ),
+                None => msg!(dates, c"distantFuture"; Id),
+            };
+            let app = application();
+            loop {
+                let event: Id = msg!(
+                    app,
+                    c"nextEventMatchingMask:untilDate:inMode:dequeue:",
+                    EVENT_MASK_ANY => usize,
+                    until => Id,
+                    kCFRunLoopDefaultMode => CfRef,
+                    true => bool;
+                    Id
+                );
+                if event.is_null() {
+                    break;
+                }
+                self.route(event);
+                msg!(app, c"sendEvent:", event => Id; ());
+                until = msg!(dates, c"distantPast"; Id);
+            }
+        }
+    }
+
+    fn utc_offset_minutes(&self) -> i32 {
+        unsafe {
+            Owned::new(CFTimeZoneCopySystem()).map_or(0, |zone| {
+                (CFTimeZoneGetSecondsFromGMT(zone.0, CFAbsoluteTimeGetCurrent()) / 60.0) as i32
+            })
+        }
+    }
+
+    fn cursor_poll_hz(&self) -> u16 {
+        self.poll_hz
+    }
+
+    fn next_check_in(&self) -> Option<Duration> {
+        self.fullscreen
+            .next
+            .map(|at| at.saturating_duration_since(Instant::now()))
+    }
+
+    fn frames_rendered(&self) -> u64 {
+        self.frames
+    }
+
+    fn settings_requests(&self) -> u64 {
+        self.settings_requests
+    }
+}
