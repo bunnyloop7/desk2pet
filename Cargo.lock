@@ -23,6 +23,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pet-desktop"
+version = "0.1.0"
+dependencies = [
+ "pet-core",
+ "pet-render",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pet-ffi"
 version = "0.1.0"
 dependencies = [

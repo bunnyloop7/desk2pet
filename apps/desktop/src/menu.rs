@@ -1,0 +1,219 @@
+use pet_core::{ActivityRange, Liveliness, PlatformConvention};
+
+use crate::backend::{HidePreset, MenuAction};
+use crate::i18n::{text, Message};
+use crate::store::{AppSettings, Locale, HIDE_UNTIL_SUMMONED};
+
+const SIZES: [(u32, Message); 3] = [
+    (160, Message::SizeSmall),
+    (240, Message::SizeMedium),
+    (320, Message::SizeLarge),
+];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MenuItem {
+    pub label: String,
+    pub action: Option<MenuAction>,
+    pub checked: bool,
+    pub enabled: bool,
+    pub return_at_unix_ms: Option<u64>,
+    pub children: Vec<MenuItem>,
+}
+
+impl MenuItem {
+    fn action(label: impl Into<String>, action: MenuAction) -> Self {
+        Self {
+            label: label.into(),
+            action: Some(action),
+            checked: false,
+            enabled: true,
+            return_at_unix_ms: None,
+            children: Vec::new(),
+        }
+    }
+
+    pub(crate) fn choice(label: impl Into<String>, action: MenuAction, checked: bool) -> Self {
+        Self {
+            checked,
+            ..Self::action(label, action)
+        }
+    }
+
+    fn submenu(label: impl Into<String>, children: Vec<MenuItem>) -> Self {
+        Self {
+            label: label.into(),
+            action: None,
+            checked: false,
+            enabled: true,
+            return_at_unix_ms: None,
+            children,
+        }
+    }
+}
+
+fn hide_menu(locale: Locale) -> MenuItem {
+    let presets = [
+        (Message::Hide30Minutes, HidePreset::Minutes30),
+        (Message::Hide1Hour, HidePreset::Hour1),
+        (Message::Hide2Hours, HidePreset::Hours2),
+        (Message::HideUntilSummoned, HidePreset::UntilSummoned),
+    ];
+    MenuItem::submenu(
+        text(locale, Message::TimedHide),
+        presets
+            .into_iter()
+            .map(|(label, preset)| {
+                MenuItem::action(text(locale, label), MenuAction::TimedHide(preset))
+            })
+            .collect(),
+    )
+}
+
+fn hidden_status(
+    settings: &AppSettings,
+    now_unix_ms: u64,
+    hide_remaining_ms: Option<u64>,
+) -> Option<MenuItem> {
+    let locale = settings.locale;
+    let (label, return_at) = if settings.timed_hide_until_unix_ms == Some(HIDE_UNTIL_SUMMONED) {
+        (text(locale, Message::HiddenUntilSummoned).to_string(), None)
+    } else {
+        let remaining = hide_remaining_ms?;
+        let total = remaining.div_ceil(60_000);
+        let (hours, minutes) = (total / 60, total % 60);
+        let template = if hours == 0 {
+            Message::HiddenMinutes
+        } else {
+            Message::HiddenHours
+        };
+        let label = text(locale, template)
+            .replace("{hours}", &hours.to_string())
+            .replace("{minutes}", &minutes.to_string());
+        (label, Some(now_unix_ms.saturating_add(remaining)))
+    };
+    Some(MenuItem {
+        label,
+        action: None,
+        checked: false,
+        enabled: false,
+        return_at_unix_ms: return_at,
+        children: Vec::new(),
+    })
+}
+
+pub(crate) fn monitor_label(locale: Locale, number: usize) -> String {
+    text(locale, Message::MonitorNumber).replace("{number}", &number.to_string())
+}
+
+pub fn build_tray_menu(
+    settings: &AppSettings,
+    now_unix_ms: u64,
+    platform: PlatformConvention,
+    is_hidden: bool,
+    hide_remaining_ms: Option<u64>,
+) -> Vec<MenuItem> {
+    let locale = settings.locale;
+    let label = |message| text(locale, message);
+    let pet = &settings.pet;
+
+    let ranges = [
+        (Message::RangeQuiet, ActivityRange::Quiet),
+        (Message::RangeNormal, ActivityRange::Normal),
+        (Message::RangeFree, ActivityRange::Free),
+    ];
+    let lively = [
+        (Message::LivelinessQuiet, Liveliness::Quiet),
+        (Message::LivelinessNormal, Liveliness::Normal),
+        (Message::LivelinessActive, Liveliness::Active),
+    ];
+    let all_monitors = MenuItem::choice(
+        label(Message::AllMonitors),
+        MenuAction::PinDisplay(None),
+        pet.pinned_display_id.is_none(),
+    );
+    let mut items = Vec::new();
+    if is_hidden {
+        items.extend(hidden_status(settings, now_unix_ms, hide_remaining_ms));
+    }
+    items.extend([
+        MenuItem::action(label(Message::SummonPet), MenuAction::SummonPet),
+        hide_menu(locale),
+        MenuItem::action(label(Message::PutToSleep), MenuAction::Sleep),
+        MenuItem::submenu(
+            label(Message::ActivityRange),
+            ranges
+                .into_iter()
+                .map(|(name, range)| {
+                    MenuItem::choice(
+                        label(name),
+                        MenuAction::SetActivityRange(range),
+                        pet.activity_range == range,
+                    )
+                })
+                .collect(),
+        ),
+        MenuItem::submenu(
+            label(Message::Liveliness),
+            lively
+                .into_iter()
+                .map(|(name, level)| {
+                    MenuItem::choice(
+                        label(name),
+                        MenuAction::SetLiveliness(level),
+                        pet.liveliness == level,
+                    )
+                })
+                .collect(),
+        ),
+        MenuItem::submenu(label(Message::Monitor), vec![all_monitors]),
+        MenuItem::submenu(
+            label(Message::Size),
+            SIZES
+                .into_iter()
+                .map(|(size, name)| {
+                    MenuItem::choice(
+                        label(name),
+                        MenuAction::SetSize(size),
+                        pet.size_px == size as f32,
+                    )
+                })
+                .collect(),
+        ),
+        MenuItem::choice(
+            label(Message::Sound),
+            MenuAction::ToggleSound,
+            pet.sound_enabled,
+        ),
+    ]);
+    if platform == PlatformConvention::Windows {
+        items.push(MenuItem::choice(
+            label(Message::ExcludeFromCapture),
+            MenuAction::ToggleCaptureExclusion,
+            settings.exclude_from_capture,
+        ));
+    }
+    items.extend([
+        MenuItem::action(label(Message::Settings), MenuAction::OpenSettings),
+        MenuItem::action(label(Message::Quit), MenuAction::Quit),
+    ]);
+    items
+}
+
+pub fn build_pet_context_menu(settings: &AppSettings, perched_app: Option<&str>) -> Vec<MenuItem> {
+    let locale = settings.locale;
+    let item = |message, action| MenuItem::action(text(locale, message), action);
+    let mut items = vec![
+        item(Message::ComeHere, MenuAction::ComeHere),
+        item(Message::Sit, MenuAction::Sit),
+        item(Message::Sleep, MenuAction::Sleep),
+        hide_menu(locale),
+    ];
+    if let Some(app) = perched_app {
+        items.push(item(
+            Message::DontSitOnApp,
+            MenuAction::ExcludeApp(app.to_string()),
+        ));
+    }
+    items.push(item(Message::Settings, MenuAction::OpenSettings));
+    items
+}

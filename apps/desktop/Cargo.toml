@@ -1,0 +1,11 @@
+[package]
+name = "pet-desktop"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+pet-core = { path = "../../crates/pet-core" }
+pet-render = { path = "../../crates/pet-render" }
+serde.workspace = true
+serde_json.workspace = true

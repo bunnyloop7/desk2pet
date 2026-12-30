@@ -1,0 +1,646 @@
+use std::collections::hash_map::RandomState;
+use std::collections::VecDeque;
+use std::hash::{BuildHasher, Hasher};
+use std::io;
+
+use pet_core::{
+    FullscreenSignal, InputEvent, PetCommand, PetEngine, PetInput, PlatformConvention, Rect,
+    ShellRequest, TrackedWindowEvent, WindowSnapshot, FRAME_MS,
+};
+use pet_render::{build_frame, CatAppearance};
+
+use crate::backend::{CursorSample, HotkeyId, MenuAction, PlatformBackend, PlatformEvent};
+use crate::crash_guard::{CrashGuard, StartupDecision};
+use crate::i18n::{text, Message};
+use crate::instance::{InstanceCommand, InstanceServer};
+use crate::menu::{build_pet_context_menu, build_tray_menu, monitor_label, MenuItem};
+use crate::paths::AppPaths;
+use crate::store::{
+    AppSettings, LoadOrigin, SettingsStore, HIDE_UNTIL_SUMMONED, MAX_SIZE_PX, MIN_SIZE_PX,
+};
+
+const WATCH_IDLE_MS: u64 = 500;
+const WATCH_MOVING_MS: u64 = FRAME_MS;
+const WATCH_SETTLE_MS: u64 = 500;
+const INPUT_JITTER_MS: u64 = 50;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HostClock {
+    pub mono_ms: u64,
+    pub unix_ms: u64,
+    pub utc_offset_minutes: i32,
+}
+
+impl HostClock {
+    fn local_minute_of_day(&self, unix_ms: u64) -> u64 {
+        let minutes = (unix_ms / 60_000) as i64 + i64::from(self.utc_offset_minutes);
+        minutes.rem_euclid(1_440) as u64
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HostTick {
+    pub next_wake_ms: Option<u64>,
+    pub visible: bool,
+    pub quit: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeKind {
+    SummonShortcutConflict,
+    HideShortcutConflict,
+    CrashLoopStopped,
+    SaveFailed,
+}
+
+impl NoticeKind {
+    fn message(self) -> Message {
+        match self {
+            Self::SummonShortcutConflict => Message::SummonShortcutConflict,
+            Self::HideShortcutConflict => Message::HideShortcutConflict,
+            Self::CrashLoopStopped => Message::CrashLoopStopped,
+            Self::SaveFailed => Message::SaveFailed,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub kind: NoticeKind,
+    pub text: String,
+}
+
+pub enum Startup<B: PlatformBackend> {
+    Running(Box<DesktopHost<B>>),
+    CrashLoopStopped,
+}
+
+struct Watch {
+    id: u64,
+    bounds: Rect,
+    sampled_ms: u64,
+    moving_until_ms: u64,
+}
+
+impl Watch {
+    fn next_poll_ms(&self) -> u64 {
+        let interval = if self.sampled_ms < self.moving_until_ms {
+            WATCH_MOVING_MS
+        } else {
+            WATCH_IDLE_MS
+        };
+        self.sampled_ms.saturating_add(interval)
+    }
+}
+
+struct FullscreenPoll {
+    window_id: u64,
+    interval_ms: u64,
+    next_ms: u64,
+}
+
+#[derive(Default)]
+struct Gathered {
+    summon: bool,
+    resumed: bool,
+    input_lost: bool,
+    displays_changed: bool,
+    commands: Vec<PetCommand>,
+    events: Vec<InputEvent>,
+    window_events: Vec<TrackedWindowEvent>,
+}
+
+pub struct DesktopHost<B: PlatformBackend> {
+    backend: B,
+    engine: PetEngine,
+    appearance: CatAppearance,
+    store: SettingsStore,
+    settings: AppSettings,
+    crash_guard: CrashGuard,
+    instance: Option<InstanceServer>,
+    notices: Vec<Notice>,
+    summon_shortcut: Option<String>,
+    hide_shortcut: Option<String>,
+    suppress_onboarding: bool,
+    suppress_settings_window: bool,
+    startup_commands: Vec<PetCommand>,
+    windows: Vec<WindowSnapshot>,
+    windows_wanted: bool,
+    watch: Option<Watch>,
+    fullscreen_poll: Option<FullscreenPoll>,
+    fullscreen_queue: VecDeque<FullscreenSignal>,
+    active_window: Option<Rect>,
+    last_cursor: Option<CursorSample>,
+    last_input_ms: u64,
+    visible: bool,
+    quit: bool,
+}
+
+fn fresh_seed() -> u64 {
+    let mut hasher = RandomState::new().build_hasher();
+    hasher.write_u32(std::process::id());
+    hasher.finish().max(1)
+}
+
+impl<B: PlatformBackend> DesktopHost<B> {
+    pub fn start(
+        paths: AppPaths,
+        mut backend: B,
+        instance: Option<InstanceServer>,
+        launched_automatically: bool,
+        clock: HostClock,
+    ) -> Startup<B> {
+        let mut crash_guard = CrashGuard::new(paths.clone());
+        let StartupDecision::Run {
+            suppress_onboarding,
+            suppress_settings_window,
+            show_crash_loop_notice,
+        } = crash_guard.on_startup(clock.unix_ms, launched_automatically)
+        else {
+            return Startup::CrashLoopStopped;
+        };
+
+        let platform = backend.platform();
+        let store = SettingsStore::new(paths, platform);
+        let (mut settings, origin) = store.load();
+        let mut dirty = origin != LoadOrigin::Primary;
+        if settings.pet_seed == 0 {
+            settings.pet_seed = fresh_seed();
+            dirty = true;
+        }
+        if settings
+            .timed_hide_until_unix_ms
+            .is_some_and(|until| until != HIDE_UNTIL_SUMMONED && clock.unix_ms >= until)
+        {
+            settings.timed_hide_until_unix_ms = None;
+            dirty = true;
+        }
+        if show_crash_loop_notice {
+            settings.notify_crash_stopped = true;
+            dirty = true;
+        }
+
+        let registration = backend.register_hotkeys(
+            settings.summon_shortcut.as_deref(),
+            settings.hide_shortcut.as_deref(),
+        );
+        if backend.supports_capture_exclusion() && platform == PlatformConvention::Windows {
+            backend.set_capture_exclusion(settings.exclude_from_capture);
+        }
+        let engine = PetEngine::new(
+            settings.pet_seed,
+            settings.pet.clone(),
+            backend.query_displays(),
+        );
+        let startup_commands = settings
+            .timed_hide_until_unix_ms
+            .map(|_| PetCommand::HideFor(None))
+            .into_iter()
+            .collect();
+
+        let mut host = Box::new(Self {
+            backend,
+            engine,
+            appearance: CatAppearance::default(),
+            store,
+            summon_shortcut: settings.summon_shortcut.clone(),
+            hide_shortcut: settings.hide_shortcut.clone(),
+            settings,
+            crash_guard,
+            instance,
+            notices: Vec::new(),
+            suppress_onboarding,
+            suppress_settings_window,
+            startup_commands,
+            windows: Vec::new(),
+            windows_wanted: false,
+            watch: None,
+            fullscreen_poll: None,
+            fullscreen_queue: VecDeque::new(),
+            active_window: None,
+            last_cursor: None,
+            last_input_ms: 0,
+            visible: true,
+            quit: false,
+        });
+        if registration.summon_conflict {
+            if let Some(shortcut) = host.summon_shortcut.take() {
+                host.notify(NoticeKind::SummonShortcutConflict, &shortcut);
+            }
+        }
+        if registration.hide_conflict {
+            if let Some(shortcut) = host.hide_shortcut.take() {
+                host.notify(NoticeKind::HideShortcutConflict, &shortcut);
+            }
+        }
+        if host.settings.notify_crash_stopped {
+            host.notify(NoticeKind::CrashLoopStopped, "");
+        }
+        if host.crash_guard.save_failed() {
+            host.notify(NoticeKind::SaveFailed, "");
+        }
+        if dirty {
+            host.persist();
+        }
+        Startup::Running(host)
+    }
+
+    pub fn backend(&self) -> &B {
+        &self.backend
+    }
+
+    pub fn backend_mut(&mut self) -> &mut B {
+        &mut self.backend
+    }
+
+    pub fn settings(&self) -> &AppSettings {
+        &self.settings
+    }
+
+    pub fn notices(&self) -> &[Notice] {
+        &self.notices
+    }
+
+    pub fn shortcuts(&self) -> (Option<&str>, Option<&str>) {
+        (
+            self.summon_shortcut.as_deref(),
+            self.hide_shortcut.as_deref(),
+        )
+    }
+
+    pub fn onboarding_pending(&self) -> bool {
+        !self.suppress_onboarding && !self.settings.onboarding_completed
+    }
+
+    pub fn suppress_settings_window(&self) -> bool {
+        self.suppress_settings_window
+    }
+
+    pub fn perched_app(&self) -> Option<&str> {
+        let id = self.watch.as_ref()?.id;
+        self.windows
+            .iter()
+            .find(|window| window.id == id)
+            .map(|window| window.owner_name.as_str())
+    }
+
+    pub fn context_menu(&self) -> Vec<MenuItem> {
+        build_pet_context_menu(&self.settings, self.perched_app())
+    }
+
+    pub fn tray_menu(&mut self, clock: HostClock) -> Vec<MenuItem> {
+        let remaining = self
+            .settings
+            .timed_hide_until_unix_ms
+            .filter(|&until| until != HIDE_UNTIL_SUMMONED)
+            .map(|until| until.saturating_sub(clock.unix_ms));
+        let mut items = build_tray_menu(
+            &self.settings,
+            clock.unix_ms,
+            self.backend.platform(),
+            self.settings.timed_hide_until_unix_ms.is_some(),
+            remaining,
+        );
+        let locale = self.settings.locale;
+        if let Some((status, at)) = items
+            .first_mut()
+            .and_then(|item| item.return_at_unix_ms.map(|at| (item, at)))
+        {
+            let minute = clock.local_minute_of_day(at);
+            let time = format!("{:02}:{:02}", minute / 60, minute % 60);
+            let returns = text(locale, Message::ReturnsAt).replace("{time}", &time);
+            status.label = format!("{} ({returns})", status.label);
+        }
+        let displays = self.backend.query_displays();
+        let pinned = self.settings.pet.pinned_display_id.as_deref();
+        let monitors = items.iter_mut().find(|item| {
+            item.children
+                .iter()
+                .any(|child| matches!(child.action, Some(MenuAction::PinDisplay(_))))
+        });
+        if let Some(menu) = monitors {
+            menu.children
+                .extend(displays.iter().enumerate().map(|(index, display)| {
+                    MenuItem::choice(
+                        monitor_label(locale, index + 1),
+                        MenuAction::PinDisplay(Some(display.display_id.clone())),
+                        pinned == Some(display.display_id.as_str()),
+                    )
+                }));
+        }
+        items
+    }
+
+    pub fn tick(&mut self, clock: HostClock) -> HostTick {
+        let now = clock.mono_ms;
+        let mut gathered = Gathered {
+            commands: std::mem::take(&mut self.startup_commands),
+            ..Gathered::default()
+        };
+        while let Some(InstanceCommand::OpenSettingsAndSummon) =
+            self.instance.as_ref().and_then(InstanceServer::try_recv)
+        {
+            self.summon(&mut gathered);
+            self.open_settings();
+        }
+        for event in self.backend.drain_platform_events() {
+            self.handle_event(event, clock, &mut gathered);
+        }
+        if self
+            .settings
+            .timed_hide_until_unix_ms
+            .is_some_and(|until| until != HIDE_UNTIL_SUMMONED && clock.unix_ms >= until)
+        {
+            self.settings.timed_hide_until_unix_ms = None;
+            self.persist();
+            gathered.commands.push(PetCommand::HideFor(Some(0)));
+        }
+
+        let cursor = self.backend.query_cursor_and_modifiers();
+        if self.typed(cursor) && gathered.events.is_empty() {
+            gathered.events.push(InputEvent::KeyActivity);
+        }
+        let windows = (self.windows_wanted && self.visible).then(|| {
+            self.windows_wanted = false;
+            self.windows = self.backend.query_windows();
+            self.windows.clone()
+        });
+        self.poll_watch(now, &mut gathered.window_events);
+        let fullscreen = self.next_fullscreen_signal(now);
+        let displays_changed = gathered
+            .displays_changed
+            .then(|| self.backend.query_displays());
+
+        let mut output = self.engine.step(&PetInput {
+            now_ms: now,
+            local_hour: (clock.local_minute_of_day(clock.unix_ms) / 60) as u8,
+            cursor: cursor.pos,
+            cursor_idle_ms: None,
+            primary_down: cursor.primary_down,
+            shift_down: cursor.shift_down,
+            input_lost: gathered.input_lost,
+            events: gathered.events,
+            windows,
+            window_events: gathered.window_events,
+            active_window: self.active_window,
+            fullscreen,
+            displays_changed,
+            resumed_from_sleep: gathered.resumed,
+            summon: gathered.summon,
+            hide: false,
+            commands: gathered.commands,
+        });
+        self.visible = output.visible;
+        for request in &output.requests {
+            self.handle_request(*request, now);
+        }
+        output.next_wake_ms = self.next_wake(output.next_wake_ms, clock);
+        let frame = output
+            .visible
+            .then(|| build_frame(&output, self.engine.config(), &self.appearance));
+        self.backend.apply_frame(&output, frame.as_ref());
+        HostTick {
+            next_wake_ms: output.next_wake_ms,
+            visible: output.visible,
+            quit: self.quit,
+        }
+    }
+
+    pub fn shutdown(mut self) -> io::Result<()> {
+        let saved = self.store.save(&self.settings);
+        self.crash_guard.on_clean_shutdown()?;
+        saved
+    }
+
+    fn handle_event(&mut self, event: PlatformEvent, clock: HostClock, gathered: &mut Gathered) {
+        match event {
+            PlatformEvent::Hotkey(HotkeyId::Summon) => self.summon(gathered),
+            PlatformEvent::Hotkey(HotkeyId::Hide) => self.hide(None, clock, gathered),
+            PlatformEvent::Menu(action) => self.handle_menu(action, clock, gathered),
+            PlatformEvent::Window(event) => {
+                gathered.window_events.push(event);
+                if let Some(watch) = self.watch.as_mut() {
+                    if let Some(bounds) = self.backend.query_single_window(watch.id) {
+                        watch.bounds = bounds;
+                        watch.sampled_ms = clock.mono_ms;
+                    }
+                }
+            }
+            PlatformEvent::ActiveWindow(bounds) => self.active_window = bounds,
+            PlatformEvent::Fullscreen(signal) => self.fullscreen_queue.push_back(signal),
+            PlatformEvent::DisplaysChanged => gathered.displays_changed = true,
+            PlatformEvent::SleepResumed => gathered.resumed = true,
+            PlatformEvent::Pointer(input) => gathered.events.push(input),
+            PlatformEvent::InputLost => gathered.input_lost = true,
+            PlatformEvent::QuitRequested => self.quit = true,
+        }
+    }
+
+    fn handle_menu(&mut self, action: MenuAction, clock: HostClock, gathered: &mut Gathered) {
+        match action {
+            MenuAction::SummonPet => return self.summon(gathered),
+            MenuAction::ComeHere => return gathered.commands.push(PetCommand::ComeHere),
+            MenuAction::Sit => return gathered.commands.push(PetCommand::Sit),
+            MenuAction::Sleep => return gathered.commands.push(PetCommand::Sleep),
+            MenuAction::TimedHide(preset) => {
+                return self.hide(preset.duration_ms(), clock, gathered)
+            }
+            MenuAction::OpenSettings => return self.open_settings(),
+            MenuAction::Quit => return self.quit = true,
+            MenuAction::SetActivityRange(range) => self.settings.pet.activity_range = range,
+            MenuAction::SetLiveliness(level) => self.settings.pet.liveliness = level,
+            MenuAction::PinDisplay(id) => self.settings.pet.pinned_display_id = id,
+            MenuAction::SetSize(size) => {
+                self.settings.pet.size_px = (size as f32).clamp(MIN_SIZE_PX, MAX_SIZE_PX);
+            }
+            MenuAction::ToggleSound => {
+                self.settings.pet.sound_enabled = !self.settings.pet.sound_enabled;
+            }
+            MenuAction::ToggleCaptureExclusion => {
+                if !self.backend.supports_capture_exclusion()
+                    || self.backend.platform() != PlatformConvention::Windows
+                {
+                    return;
+                }
+                self.settings.exclude_from_capture = !self.settings.exclude_from_capture;
+                self.backend
+                    .set_capture_exclusion(self.settings.exclude_from_capture);
+            }
+            MenuAction::ExcludeApp(app) => {
+                let excluded = &mut self.settings.pet.excluded_apps;
+                if !excluded
+                    .iter()
+                    .any(|known| known.to_lowercase() == app.to_lowercase())
+                {
+                    excluded.push(app.clone());
+                }
+                gathered.commands.push(PetCommand::ExcludeApp(app));
+            }
+        }
+        self.engine.set_config(self.settings.pet.clone());
+        self.persist();
+    }
+
+    fn summon(&mut self, gathered: &mut Gathered) {
+        gathered.summon = true;
+        gathered
+            .commands
+            .retain(|command| !matches!(command, PetCommand::HideFor(_)));
+        if self.settings.timed_hide_until_unix_ms.take().is_some() {
+            self.persist();
+        }
+    }
+
+    fn hide(&mut self, duration_ms: Option<u64>, clock: HostClock, gathered: &mut Gathered) {
+        gathered.summon = false;
+        gathered.commands.push(PetCommand::HideFor(None));
+        self.settings.timed_hide_until_unix_ms =
+            Some(duration_ms.map_or(HIDE_UNTIL_SUMMONED, |duration| {
+                clock.unix_ms.saturating_add(duration)
+            }));
+        self.persist();
+    }
+
+    fn open_settings(&mut self) {
+        self.backend.open_settings_window();
+        if std::mem::take(&mut self.settings.notify_crash_stopped) {
+            self.persist();
+        }
+    }
+
+    fn notify(&mut self, kind: NoticeKind, shortcut: &str) {
+        if self.notices.iter().any(|notice| notice.kind == kind) {
+            return;
+        }
+        let text = text(self.settings.locale, kind.message()).replace("{shortcut}", shortcut);
+        self.notices.push(Notice { kind, text });
+    }
+
+    fn persist(&mut self) {
+        if self.store.save(&self.settings).is_err() {
+            self.notify(NoticeKind::SaveFailed, "");
+        }
+    }
+
+    fn typed(&mut self, cursor: CursorSample) -> bool {
+        let Some(previous) = self.last_cursor.replace(cursor) else {
+            self.last_input_ms = cursor.last_system_input_ms;
+            return false;
+        };
+        let advanced =
+            cursor.last_system_input_ms > self.last_input_ms.saturating_add(INPUT_JITTER_MS);
+        let mouse_or_modifier = cursor.pos != previous.pos
+            || cursor.primary_down != previous.primary_down
+            || cursor.shift_down
+            || previous.shift_down;
+        let clock_reset = cursor.last_system_input_ms < previous.last_system_input_ms;
+        if advanced || mouse_or_modifier || clock_reset {
+            self.last_input_ms = cursor.last_system_input_ms;
+        }
+        advanced && !mouse_or_modifier
+    }
+
+    fn poll_watch(&mut self, now: u64, events: &mut Vec<TrackedWindowEvent>) {
+        if !self.visible {
+            return;
+        }
+        let Some(watch) = self.watch.as_mut() else {
+            return;
+        };
+        if now < watch.next_poll_ms() {
+            return;
+        }
+        let Some(bounds) = self.backend.query_single_window(watch.id) else {
+            events.push(TrackedWindowEvent::Closed);
+            self.watch = None;
+            return;
+        };
+        let previous = watch.bounds;
+        let elapsed_ms = now.saturating_sub(watch.sampled_ms).max(1);
+        watch.bounds = bounds;
+        watch.sampled_ms = now;
+        if bounds == previous {
+            return;
+        }
+        watch.moving_until_ms = now + WATCH_SETTLE_MS;
+        if bounds.width != previous.width || bounds.height != previous.height {
+            events.push(TrackedWindowEvent::Resized(bounds));
+        } else {
+            let (dx, dy) = (bounds.x - previous.x, bounds.y - previous.y);
+            events.push(TrackedWindowEvent::Moved {
+                dx,
+                dy,
+                speed_px_s: dx.hypot(dy) * 1000.0 / elapsed_ms as f32,
+            });
+        }
+    }
+
+    fn next_fullscreen_signal(&mut self, now: u64) -> Option<FullscreenSignal> {
+        if let Some(signal) = self.fullscreen_queue.pop_front() {
+            return Some(signal);
+        }
+        let poll = self
+            .fullscreen_poll
+            .as_mut()
+            .filter(|poll| now >= poll.next_ms)?;
+        poll.next_ms = now + poll.interval_ms;
+        Some(FullscreenSignal::SingleWindow {
+            window_id: poll.window_id,
+            bounds: self.backend.query_single_window(poll.window_id),
+        })
+    }
+
+    fn handle_request(&mut self, request: ShellRequest, now: u64) {
+        match request {
+            ShellRequest::QueryWindowList => self.windows_wanted = true,
+            ShellRequest::WatchWindow(id) => {
+                let listed = self.windows.iter().find(|window| window.id == id);
+                let bounds = self
+                    .backend
+                    .query_single_window(id)
+                    .or_else(|| listed.map(|window| window.bounds));
+                self.watch = bounds.map(|bounds| Watch {
+                    id,
+                    bounds,
+                    sampled_ms: now,
+                    moving_until_ms: 0,
+                });
+            }
+            ShellRequest::UnwatchWindow => self.watch = None,
+            ShellRequest::PollFullscreenWindow {
+                window_id,
+                interval_ms,
+            } => {
+                let interval_ms = u64::from(interval_ms);
+                self.fullscreen_poll = Some(FullscreenPoll {
+                    window_id,
+                    interval_ms,
+                    next_ms: now + interval_ms,
+                });
+            }
+            ShellRequest::StopFullscreenPoll => self.fullscreen_poll = None,
+            ShellRequest::ClearStuckHold => {}
+        }
+    }
+
+    fn next_wake(&self, engine: Option<u64>, clock: HostClock) -> Option<u64> {
+        let now = clock.mono_ms;
+        let expiry = self
+            .settings
+            .timed_hide_until_unix_ms
+            .filter(|&until| until != HIDE_UNTIL_SUMMONED)
+            .map(|until| now.saturating_add(until.saturating_sub(clock.unix_ms)));
+        let watch = self
+            .watch
+            .as_ref()
+            .filter(|_| self.visible)
+            .map(Watch::next_poll_ms);
+        let fullscreen = self.fullscreen_poll.as_ref().map(|poll| poll.next_ms);
+        let pending = (self.windows_wanted && self.visible || !self.fullscreen_queue.is_empty())
+            .then_some(now + FRAME_MS);
+        [engine, expiry, watch, fullscreen, pending]
+            .into_iter()
+            .flatten()
+            .min()
+    }
+}

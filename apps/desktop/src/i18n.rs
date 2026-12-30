@@ -1,0 +1,104 @@
+use crate::store::Locale;
+
+macro_rules! messages {
+    ($($name:ident => ($ko:expr, $en:expr),)+) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Message {
+            $($name,)+
+        }
+
+        impl Message {
+            pub const ALL: &'static [Message] = &[$(Message::$name,)+];
+
+            pub fn key(self) -> &'static str {
+                match self {
+                    $(Self::$name => stringify!($name),)+
+                }
+            }
+        }
+
+        pub fn text(locale: Locale, message: Message) -> &'static str {
+            match message {
+                $(Message::$name => match locale {
+                    Locale::Ko => $ko,
+                    Locale::En => $en,
+                },)+
+            }
+        }
+    };
+}
+
+messages! {
+    SummonPet => ("펫 부르기", "Call the pet"),
+    ComeHere => ("이리 와", "Come here"),
+    Sit => ("앉아", "Sit"),
+    Sleep => ("자", "Sleep"),
+    PutToSleep => ("재우기", "Put to sleep"),
+    TimedHide => ("시간 정해 숨기기", "Hide for a while"),
+    Hide30Minutes => ("30분", "30 minutes"),
+    Hide1Hour => ("1시간", "1 hour"),
+    Hide2Hours => ("2시간", "2 hours"),
+    HideUntilSummoned => ("부를 때까지", "Until I call"),
+    HiddenMinutes => ("숨김 · {minutes}분 남음", "Hidden · {minutes} min left"),
+    HiddenHours => ("숨김 · {hours}시간 {minutes}분 남음", "Hidden · {hours} h {minutes} min left"),
+    ReturnsAt => ("{time}에 돌아옴", "returns at {time}"),
+    HiddenUntilSummoned => ("숨김 · 부를 때까지", "Hidden until you call"),
+    DontSitOnApp => ("이 앱에는 앉지 마", "Don't sit on this app"),
+    ActivityRange => ("활동 범위", "Activity range"),
+    RangeQuiet => ("얌전히", "Quiet"),
+    RangeNormal => ("보통", "Normal"),
+    RangeFree => ("자유롭게", "Free"),
+    Liveliness => ("활발함", "Liveliness"),
+    LivelinessQuiet => ("조용히", "Calm"),
+    LivelinessNormal => ("보통", "Normal"),
+    LivelinessActive => ("활발", "Lively"),
+    Monitor => ("모니터", "Monitor"),
+    AllMonitors => ("모든 모니터", "All monitors"),
+    MonitorNumber => ("모니터 {number}", "Monitor {number}"),
+    Size => ("크기", "Size"),
+    SizeSmall => ("작게", "Small"),
+    SizeMedium => ("중간", "Medium"),
+    SizeLarge => ("크게", "Large"),
+    Sound => ("소리", "Sound"),
+    ExcludeFromCapture => ("공유 화면에서 빼기", "Hide from screen sharing"),
+    Settings => ("설정", "Settings"),
+    Quit => ("종료", "Quit"),
+    SummonShortcutConflict => (
+        "부르기 단축키 {shortcut}는 다른 앱이 쓰고 있어 비워 뒀어요.",
+        "Another app is using the call shortcut {shortcut}, so it was left empty."
+    ),
+    HideShortcutConflict => (
+        "숨기기 단축키 {shortcut}는 다른 앱이 쓰고 있어 비워 뒀어요.",
+        "Another app is using the hide shortcut {shortcut}, so it was left empty."
+    ),
+    CrashLoopStopped => (
+        "10분 안에 3번 비정상 종료되어 자동으로 다시 켜기를 멈췄어요.",
+        "The app closed unexpectedly 3 times in 10 minutes, so automatic restart was stopped."
+    ),
+    SaveFailed => (
+        "설정을 저장하지 못했어요. 저장 공간과 폴더 권한을 확인해 주세요.",
+        "Settings could not be saved. Check disk space and folder permissions."
+    ),
+    OnboardingLure => ("커서를 좌우로 흔들어 펫을 불러 보세요.", "Wiggle the cursor to lure your pet."),
+    OnboardingLift => ("펫을 잡아서 들어 보세요.", "Grab your pet and pick it up."),
+    OnboardingHide => ("펫을 숨겼다가 다시 불러 보세요.", "Hide your pet, then call it back."),
+    OnboardingSkip => ("건너뛰기", "Skip"),
+    OnboardingLaunchAtLogin => ("컴퓨터를 켤 때 함께 시작할까요?", "Start when your computer starts?"),
+    SettingsTitle => ("desk2pet 설정", "desk2pet Settings"),
+    Language => ("언어", "Language"),
+    LanguageKorean => ("한국어", "한국어"),
+    LanguageEnglish => ("English", "English"),
+    LaunchAtLogin => ("로그인할 때 시작", "Start at login"),
+    SummonShortcut => ("부르기 단축키", "Call shortcut"),
+    HideShortcut => ("숨기기 단축키", "Hide shortcut"),
+    UncappedHighRefresh => ("최고로 부드럽게", "Maximum smoothness"),
+    ReplayOnboarding => ("첫 안내 다시 보기", "Replay the introduction"),
+    ExcludedApps => ("앉지 않을 앱", "Apps the pet won't sit on"),
+}
+
+pub fn catalog(locale: Locale) -> Vec<(&'static str, &'static str)> {
+    Message::ALL
+        .iter()
+        .map(|&message| (message.key(), text(locale, message)))
+        .collect()
+}

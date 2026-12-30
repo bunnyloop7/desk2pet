@@ -1,0 +1,89 @@
+use pet_core::{DisplayInfo, PlatformConvention, Rect, StepOutput, WindowSnapshot};
+use pet_render::PetVisualFrame;
+
+use crate::backend::{CursorSample, HotkeyRegistrationResult, PlatformBackend, PlatformEvent};
+
+#[derive(Debug)]
+pub struct MockBackend {
+    pub convention: PlatformConvention,
+    pub displays: Vec<DisplayInfo>,
+    pub windows: Vec<WindowSnapshot>,
+    pub cursor: CursorSample,
+    pub events: Vec<PlatformEvent>,
+    pub hotkey_result: HotkeyRegistrationResult,
+    pub last_output: Option<StepOutput>,
+    pub last_frame: Option<PetVisualFrame>,
+    pub capture_exclusion: Option<bool>,
+    pub settings_opened: u32,
+}
+
+impl MockBackend {
+    pub fn new(convention: PlatformConvention) -> Self {
+        Self {
+            convention,
+            displays: Vec::new(),
+            windows: Vec::new(),
+            cursor: CursorSample::default(),
+            events: Vec::new(),
+            hotkey_result: HotkeyRegistrationResult::default(),
+            last_output: None,
+            last_frame: None,
+            capture_exclusion: None,
+            settings_opened: 0,
+        }
+    }
+}
+
+impl PlatformBackend for MockBackend {
+    fn platform(&self) -> PlatformConvention {
+        self.convention
+    }
+
+    fn supports_capture_exclusion(&self) -> bool {
+        self.convention == PlatformConvention::Windows
+    }
+
+    fn query_displays(&mut self) -> Vec<DisplayInfo> {
+        self.displays.clone()
+    }
+
+    fn query_windows(&mut self) -> Vec<WindowSnapshot> {
+        self.windows.clone()
+    }
+
+    fn query_single_window(&mut self, window_id: u64) -> Option<Rect> {
+        self.windows
+            .iter()
+            .find(|window| window.id == window_id)
+            .map(|window| window.bounds)
+    }
+
+    fn query_cursor_and_modifiers(&mut self) -> CursorSample {
+        self.cursor
+    }
+
+    fn register_hotkeys(
+        &mut self,
+        _summon: Option<&str>,
+        _hide: Option<&str>,
+    ) -> HotkeyRegistrationResult {
+        self.hotkey_result
+    }
+
+    fn apply_frame(&mut self, output: &StepOutput, frame: Option<&PetVisualFrame>) {
+        self.last_output = Some(output.clone());
+        self.last_frame = frame.cloned();
+    }
+
+    fn set_capture_exclusion(&mut self, enabled: bool) {
+        self.capture_exclusion = Some(enabled);
+    }
+
+    fn open_settings_window(&mut self) {
+        self.settings_opened += 1;
+    }
+
+    fn drain_platform_events(&mut self) -> Vec<PlatformEvent> {
+        std::mem::take(&mut self.events)
+    }
+}
