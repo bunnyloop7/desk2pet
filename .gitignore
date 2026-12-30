@@ -37,6 +37,7 @@ build/
 out/
 .vite/
 *.tsbuildinfo
+apps/web/public/pet_ffi.wasm
 *.pdb
 **/src-tauri/gen/schemas/
 .gradle/

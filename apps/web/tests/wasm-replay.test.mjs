@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { MAX_FRAMES, Recorder, ReplaySession } from '../src/replay.ts';
+import { loadModule, PetWasmClient } from '../src/wasm.ts';
+
+const module = await loadModule(
+  readFileSync(new URL('../../../target/wasm32-unknown-unknown/release/pet_ffi.wasm', import.meta.url)),
+);
+const SEED = 7n;
+const config = { activity_range: 'normal', liveliness: 'normal', size_px: 120, excluded_apps: [], convention: 'mac_os' };
+const displays = [{
+  display_id: 'stage',
+  frame: { x: 0, y: 0, width: 1200, height: 800 },
+  work_area: { x: 0, y: 50, width: 1200, height: 702 },
+  dock_rect: { x: 0, y: 752, width: 1200, height: 48 },
+  scale_factor: 2,
+  refresh_hz: 60,
+  is_primary: true,
+  notch_inset_top: 0,
+}];
+const window = {
+  id: 1, owner_name: 'Notes', bounds: { x: 100, y: 350, width: 360, height: 240 }, z_order: 0,
+  is_visible: true, is_minimized: false, is_maximized: false, is_transparent: false, alpha: 1,
+  is_click_through: false, is_on_current_desktop: true, is_self: false, is_regular_app: true, is_cloaked: false,
+};
+
+function throwInputs() {
+  const inputs = [];
+  let now = 1000;
+  const push = (cursor, extra = {}) => inputs.push({ now_ms: (now += 16), local_hour: 14, cursor, ...extra });
+  push({ x: 20, y: 100 }, { windows: [window] });
+  for (let i = 0; i < 20; i++) push({ x: 600 + (i % 8 < 4 ? 60 : -60), y: 690 });
+  const held = { primary_down: true, shift_down: true };
+  push({ x: 590, y: 680 }, { ...held, events: ['PrimaryDown'] });
+  for (let i = 1; i <= 25; i++) push({ x: 590, y: 680 - i * 12 }, held);
+  for (let i = 1; i <= 8; i++) push({ x: 590 + i * 30, y: 380 - i * 4 }, held);
+  push({ x: 830, y: 348 }, { events: ['PrimaryUp'] });
+  for (let i = 0; i < 90; i++) push({ x: 830, y: 348 });
+  return inputs;
+}
+
+const essence = ({ step }) => [step.position, step.action, step.hold?.stretch ?? null];
+
+test('pickup and throw produce valid output and a full visual frame', () => {
+  const engine = PetWasmClient.create(module, SEED, config, displays);
+  const outputs = throwInputs().map((input) => engine.step(input));
+  assert.ok(outputs.length >= 60);
+  for (const { step, frame, debug } of outputs) {
+    assert.ok(Number.isFinite(step.position.x) && Number.isFinite(step.position.y));
+    assert.ok(frame.parts.length >= 14);
+    assert.ok(Array.isArray(debug.surfaces));
+  }
+  const actions = new Set(outputs.map(({ step }) => step.action));
+  assert.ok(outputs.some(({ step }) => step.hold), 'picked up');
+  assert.ok(outputs.some(({ debug }) => debug.grab_zone), 'zone reported');
+  assert.ok(actions.has('Fly'), `thrown, got ${[...actions]}`);
+  engine.free();
+  assert.throws(() => engine.step(throwInputs()[0]), /freed/);
+});
+
+test('reset with the same seed replays bit-identically', () => {
+  const engine = PetWasmClient.create(module, SEED, config, displays);
+  const inputs = throwInputs();
+  const first = inputs.map((input) => essence(engine.step(input)));
+  engine.reset(SEED);
+  const second = inputs.map((input) => essence(engine.step(input)));
+  assert.deepStrictEqual(second, first);
+  engine.free();
+});
+
+test('mid-session recording replays and steps backwards exactly', () => {
+  const engine = PetWasmClient.create(module, SEED, config, displays);
+  const inputs = throwInputs();
+  for (const input of inputs.slice(0, 21)) engine.step(input);
+  const recorder = new Recorder(engine);
+  const live = inputs.slice(21).map((input) => {
+    recorder.push({ input });
+    return essence(engine.step(input));
+  });
+  const replay = new ReplaySession(recorder.finish());
+  assert.deepStrictEqual(live.map((_, i) => essence(replay.seek(i))), live);
+  assert.deepStrictEqual(essence(replay.seek(10)), live[10]);
+  assert.deepStrictEqual(essence(replay.seek(9)), live[9]);
+});
+
+test('the ring keeps the newest frames and stays exact', () => {
+  const engine = PetWasmClient.create(module, SEED, config, displays);
+  const recorder = new Recorder(engine);
+  const live = [];
+  for (let i = 0; i < MAX_FRAMES + 50; i++) {
+    const input = { now_ms: 1000 + i * 100, local_hour: 14, cursor: { x: 20, y: 100 } };
+    const changed = i === 10 ? { ...config, liveliness: 'active' } : undefined;
+    recorder.push({ input, config: changed });
+    if (changed) engine.updateConfig(changed);
+    live.push(essence(engine.step(input)));
+  }
+  const replay = new ReplaySession(recorder.finish());
+  assert.equal(replay.length, MAX_FRAMES);
+  assert.deepStrictEqual(live.slice(50).map((_, i) => essence(replay.seek(i))), live.slice(50));
+});
+
+test('a resting pet sleeps until its next wake', () => {
+  const engine = PetWasmClient.create(module, SEED, config, displays);
+  const input = { now_ms: 1000, local_hour: 14, cursor: { x: 20, y: 100 } };
+  engine.step(input);
+  const { step } = engine.step({ ...input, now_ms: 1300 });
+  assert.ok(step.next_wake_ms > 1300 + 100, `next wake ${step.next_wake_ms}`);
+  engine.free();
+});
+
+test('repeated steps do not grow wasm memory', () => {
+  const engine = PetWasmClient.create(module, SEED, config, displays);
+  const run = (from) => {
+    for (let i = from; i < from + 500; i++) engine.step({ now_ms: i * 16, local_hour: 14, cursor: { x: 20, y: 100 } });
+  };
+  run(0);
+  const size = engine.memoryBytes;
+  run(500);
+  run(1000);
+  assert.equal(engine.memoryBytes, size);
+  engine.free();
+});

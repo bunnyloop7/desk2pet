@@ -1,0 +1,512 @@
+import './style.css';
+import { Desktop } from './desktop.ts';
+import { dictionaries, type Key, type Lang } from './i18n.ts';
+import { Renderer } from './renderer.ts';
+import { Recorder, ReplaySession, type Recording } from './replay.ts';
+import type { ActionKind, DisplayInfo, InputEvent, PetCommand, PetConfig, PetInput, Rendered, WindowEvent } from './types.ts';
+import { loadModule, PetWasmClient } from './wasm.ts';
+
+const SEED = 20240611n;
+const PET_SIZE = 120;
+const TASKBAR = 48;
+const LURE_RADIUS = 280;
+const RAMP_MS = 1000;
+const HIDE_MS = 30_000;
+const AIRBORNE: ActionKind[] = ['Fly', 'Jump', 'Land', 'Splat'];
+
+const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
+
+function stored(key: string): string | null {
+  try {
+    return localStorage.getItem(`desk2pet.${key}`);
+  } catch {
+    return null;
+  }
+}
+
+function store(key: string, value: string): void {
+  try {
+    localStorage.setItem(`desk2pet.${key}`, value);
+  } catch {
+    return;
+  }
+}
+
+let lang: Lang = (stored('lang') as Lang | null) ?? (navigator.language.startsWith('ko') ? 'ko' : 'en');
+if (!(lang in dictionaries)) lang = 'en';
+const t = (key: Key) => dictionaries[lang][key];
+
+function translate(): void {
+  document.documentElement.lang = lang;
+  document.title = t('app.title');
+  for (const node of document.querySelectorAll<HTMLElement>('[data-i18n]')) node.textContent = t(node.dataset.i18n as Key);
+  for (const node of document.querySelectorAll<HTMLElement>('[data-i18n-label]')) {
+    node.setAttribute('aria-label', t(node.dataset.i18nLabel as Key));
+    node.title = t(node.dataset.i18nLabel as Key);
+  }
+  for (const node of document.querySelectorAll<HTMLTextAreaElement>('[data-i18n-placeholder]')) {
+    node.placeholder = t(node.dataset.i18nPlaceholder as Key);
+  }
+}
+
+async function start(): Promise<void> {
+  const module = await loadModule(fetch(`${import.meta.env.BASE_URL}pet_ffi.wasm`));
+  const stage = $('#stage');
+  const toolbar = $('#toolbar');
+  const drawer = $('#drawer');
+  const menu = $('#menu');
+  const renderer = new Renderer($<HTMLCanvasElement>('#pet'));
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const config: PetConfig = {
+    activity_range: 'normal',
+    liveliness: 'normal',
+    size_px: PET_SIZE,
+    reduced_motion: reduced.matches,
+    on_battery: false,
+    excluded_apps: [],
+    convention: 'mac_os',
+  };
+
+  const pointer = { x: -1000, y: -1000, down: false, shift: false, movedAt: -RAMP_MS };
+  let events: InputEvent[] = [];
+  let windowEvents: WindowEvent[] = [];
+  let commands: PetCommand[] = [];
+  let windowsDirty = true;
+  let displaysDirty = false;
+  let configDirty = false;
+  let summon = false;
+  let hide = false;
+  let inputLost = false;
+  let hour = 'auto';
+  let watched: number | null = null;
+  let consumed = false;
+  let raf = 0;
+  let timer = 0;
+  let readoutTimer = 0;
+  let resting = false;
+  let last: Rendered;
+  let recording: { recorder: Recorder; manual: boolean; held: boolean; thrown: boolean } | null = null;
+  let lastClip: (Recording & { thrown: boolean }) | null = null;
+  let replay: ReplaySession | null = null;
+  let replayRaf = 0;
+  let replayClock = 0;
+  let speed = 1;
+
+  const display = (): DisplayInfo => {
+    const width = stage.clientWidth;
+    const height = stage.clientHeight;
+    const top = Math.ceil(toolbar.getBoundingClientRect().bottom) + 4;
+    return {
+      display_id: 'stage',
+      frame: { x: 0, y: 0, width, height },
+      work_area: { x: 0, y: top, width, height: Math.max(PET_SIZE, height - top - TASKBAR) },
+      dock_rect: { x: 0, y: height - TASKBAR, width, height: TASKBAR },
+      scale_factor: window.devicePixelRatio || 1,
+      refresh_hz: 60,
+      is_primary: true,
+      notch_inset_top: 0,
+    };
+  };
+
+  const press = () => {
+    for (const button of toolbar.querySelectorAll<HTMLButtonElement>('[data-set]')) {
+      const value = button.dataset.set === 'lang' ? lang : button.dataset.set === 'range' ? config.activity_range : config.liveliness;
+      button.setAttribute('aria-pressed', String(button.value === value));
+    }
+    $('#battery').setAttribute('aria-pressed', String(config.on_battery));
+  };
+  const desktop = new Desktop($('#windows'), {
+    changed(id, event) {
+      windowsDirty = true;
+      if (event && id === watched) windowEvents.push(event);
+      wake();
+    },
+    raised() {
+      windowsDirty = true;
+      if (watched !== null && last) {
+        const id = watched;
+        const covered = () => {
+          const rect = desktop.snapshot();
+          const perch = rect.find((win) => win.id === id);
+          if (!perch) return false;
+          const { x, y } = last.step.position;
+          return rect.some((win) => win.z_order < perch.z_order && !win.is_minimized
+            && x >= win.bounds.x && x < win.bounds.x + win.bounds.width
+            && y >= win.bounds.y && y < win.bounds.y + win.bounds.height);
+        };
+        if (covered()) windowEvents.push('Occluded');
+      }
+      wake();
+    },
+  });
+
+  translate();
+  press();
+  desktop.layout(display().work_area);
+  translate();
+  renderer.resize(stage.clientWidth, stage.clientHeight);
+  const engine = PetWasmClient.create(module, SEED, config, [display()]);
+
+  const localHour = () => (hour === 'auto' ? new Date().getHours() : Number(hour));
+  const overPet = () => {
+    const { position } = last.step;
+    return last.step.visible && pointer.x >= position.x - PET_SIZE / 2 && pointer.x < position.x + PET_SIZE / 2
+      && pointer.y >= position.y - PET_SIZE && pointer.y < position.y;
+  };
+
+  function liveStep(): Rendered {
+    const input: PetInput = {
+      now_ms: Math.round(performance.now()),
+      local_hour: localHour(),
+      cursor: { x: pointer.x, y: pointer.y },
+      primary_down: pointer.down,
+      shift_down: pointer.shift,
+      input_lost: inputLost,
+      events,
+      window_events: windowEvents,
+      active_window: desktop.activeRect(),
+      summon,
+      hide,
+      commands,
+    };
+    if (windowsDirty) input.windows = desktop.snapshot();
+    if (displaysDirty) input.displays_changed = [display()];
+    const changed = configDirty ? structuredClone(config) : undefined;
+    events = [];
+    windowEvents = [];
+    commands = [];
+    windowsDirty = displaysDirty = configDirty = summon = hide = inputLost = false;
+
+    if (!recording && input.events!.includes('PrimaryDown') && last?.step.input_window_enabled && overPet()) {
+      recording = { recorder: new Recorder(engine), manual: false, held: false, thrown: false };
+    }
+    if (changed) engine.updateConfig(changed);
+    const result = engine.step(input);
+    const { step } = result;
+    for (const request of step.requests) {
+      if (request === 'QueryWindowList') windowsDirty = true;
+      else if (request === 'UnwatchWindow') watched = null;
+      else if (typeof request === 'object' && 'WatchWindow' in request) watched = request.WatchWindow;
+    }
+    if (recording) {
+      recording.recorder.push({ input, config: changed });
+      recording.held ||= step.hold !== null;
+      recording.thrown ||= step.action === 'Fly';
+      if (!recording.manual && !step.hold && !pointer.down) {
+        if (!recording.held) recording = null;
+        else if (!AIRBORNE.includes(step.action)) keepClip();
+      }
+    }
+    return result;
+  }
+
+  function keepClip(): void {
+    if (!recording) return;
+    if (recording.manual || recording.thrown || !lastClip?.thrown) {
+      lastClip = { ...recording.recorder.finish(), thrown: recording.thrown };
+    }
+    recording = null;
+    replayControls();
+  }
+
+  function present(result: Rendered): void {
+    renderer.draw(result);
+    const { step } = result;
+    const grab = !replay && step.input_window_enabled && overPet();
+    document.body.dataset.cursor = !replay && step.hold ? 'grabbing' : grab ? 'grab'
+      : !replay && step.cursor_shape === 'Hand' ? 'pointer' : 'default';
+    telemetry(result);
+    clearTimeout(readoutTimer);
+    readoutTimer = window.setTimeout(() => ($('#t-draws').textContent = String(renderer.drawsPerSecond(performance.now()))), 1050);
+  }
+
+  function telemetry({ step, debug }: Rendered): void {
+    if (drawer.hidden) return;
+    const now = replay ? replay.timeAt(replay.index) : performance.now();
+    $('#t-action').textContent = t(`action.${step.action}`);
+    $('#t-mode').textContent = t(`mode.${step.mode}`);
+    $('#t-interest').textContent = step.interest.toFixed(2);
+    $<HTMLMeterElement>('#t-meter').value = step.interest;
+    $('#t-zone').textContent = debug.grab_zone ? t(`zone.${debug.grab_zone}`) : '–';
+    $('#t-stretch').textContent = `${(step.hold?.stretch ?? 1).toFixed(2)}x`;
+    $('#t-loop').textContent = t(resting && !replay ? 'loop.rest' : 'loop.active');
+    $('#t-draws').textContent = String(renderer.drawsPerSecond(performance.now()));
+    $('#t-wake').textContent = step.next_wake_ms === null ? '–' : `+${Math.max(0, (step.next_wake_ms - now) / 1000).toFixed(2)} s`;
+    $('#t-input').textContent = t(step.input_window_enabled ? 'input.interactive' : 'input.pass');
+    $('#t-surfaces').textContent = String(debug.surfaces.length);
+  }
+
+  function tick(): void {
+    raf = 0;
+    clearTimeout(timer);
+    if (replay) return;
+    last = liveStep();
+    const now = performance.now();
+    const { position, next_wake_ms: next } = last.step;
+    const ramp = now - pointer.movedAt < RAMP_MS
+      && Math.hypot(pointer.x - position.x, pointer.y - (position.y - PET_SIZE / 2)) <= LURE_RADIUS;
+    resting = !(pointer.down || ramp || windowsDirty || (next !== null && next <= now + 32));
+    present(last);
+    if (!resting) raf = requestAnimationFrame(tick);
+    else if (next !== null) timer = window.setTimeout(tick, Math.min(next - now, 2 ** 31 - 1));
+  }
+
+  function wake(): void {
+    if (replay || raf) return;
+    clearTimeout(timer);
+    raf = requestAnimationFrame(tick);
+  }
+
+  function flush(): void {
+    cancelAnimationFrame(raf);
+    tick();
+  }
+
+  function replayControls(): void {
+    $<HTMLButtonElement>('#r-last').disabled = !lastClip;
+    for (const id of ['#r-back', '#r-forward', '#r-live']) $<HTMLButtonElement>(id).disabled = !replay;
+    $('#r-record').textContent = t(recording?.manual ? 'replay.stop' : 'replay.record');
+    $<HTMLButtonElement>('#r-record').disabled = !!replay;
+    $('#r-status').textContent = replay
+      ? `${t('replay.frame')} ${replay.index + 1} / ${replay.length}`
+      : t(recording?.manual ? 'replay.recording' : lastClip ? 'replay.ready' : 'replay.empty');
+  }
+
+  function showReplay(): void {
+    present(replay!.current);
+    replayControls();
+  }
+
+  function play(now: number): void {
+    replayRaf = 0;
+    if (!replay || speed === 0) return;
+    replayClock += (now - replayStamp) * speed;
+    replayStamp = now;
+    let next = replay.index;
+    while (next + 1 < replay.length && replay.timeAt(next + 1) - replay.timeAt(0) <= replayClock) next++;
+    if (next !== replay.index) {
+      replay.seek(next);
+      showReplay();
+    }
+    if (replay.index < replay.length - 1) replayRaf = requestAnimationFrame(play);
+  }
+
+  let replayStamp = 0;
+  function resume(): void {
+    cancelAnimationFrame(replayRaf);
+    replayRaf = 0;
+    if (!replay || speed === 0) return;
+    replayClock = replay.timeAt(replay.index) - replay.timeAt(0);
+    replayStamp = performance.now();
+    replayRaf = requestAnimationFrame(play);
+  }
+
+  function leaveReplay(): void {
+    if (!replay) return;
+    cancelAnimationFrame(replayRaf);
+    replay = null;
+    replayControls();
+    wake();
+  }
+
+  $('#r-last').addEventListener('click', () => {
+    if (!lastClip) return;
+    cancelAnimationFrame(raf);
+    clearTimeout(timer);
+    raf = 0;
+    recording = null;
+    replay = new ReplaySession(lastClip);
+    if (speed === 0) speed = Number(($<HTMLSelectElement>('#r-speed').value = '1'));
+    showReplay();
+    resume();
+  });
+  $('#r-record').addEventListener('click', () => {
+    if (recording?.manual) keepClip();
+    else recording = { recorder: new Recorder(engine), manual: true, held: false, thrown: false };
+    replayControls();
+    flush();
+  });
+  $('#r-live').addEventListener('click', leaveReplay);
+  for (const [id, delta] of [['#r-back', -1], ['#r-forward', 1]] as const) {
+    $(id).addEventListener('click', () => {
+      if (!replay) return;
+      speed = 0;
+      $<HTMLSelectElement>('#r-speed').value = '0';
+      cancelAnimationFrame(replayRaf);
+      replay.seek(replay.index + delta);
+      showReplay();
+    });
+  }
+  $<HTMLSelectElement>('#r-speed').addEventListener('change', (event) => {
+    speed = Number((event.target as HTMLSelectElement).value);
+    resume();
+  });
+
+  const onStage = (target: EventTarget | null) => !(target as Element).closest?.('#toolbar, #drawer, #hint, #menu');
+  const track = (event: PointerEvent | MouseEvent) => {
+    pointer.x = event.clientX;
+    pointer.y = event.clientY;
+    pointer.shift = event.shiftKey;
+    pointer.movedAt = performance.now();
+  };
+
+  document.addEventListener('pointermove', (event) => {
+    track(event);
+    wake();
+  }, true);
+  document.addEventListener('pointerdown', (event) => {
+    if (!menu.hidden && !menu.contains(event.target as Node)) menu.hidden = true;
+    track(event);
+    consumed = false;
+    if (replay || !onStage(event.target)) return;
+    flush();
+    consumed = last.step.input_window_enabled && overPet();
+    if (event.button === 0) {
+      pointer.down = true;
+      events.push('PrimaryDown');
+    } else if (event.button === 2) events.push('SecondaryDown');
+    if (consumed) {
+      event.preventDefault();
+      event.stopPropagation();
+      document.documentElement.setPointerCapture(event.pointerId);
+    }
+    flush();
+  }, true);
+  const release = (event: PointerEvent) => {
+    if (event.button > 0 || !pointer.down) return;
+    track(event);
+    pointer.down = false;
+    events.push('PrimaryUp');
+    flush();
+  };
+  document.addEventListener('pointerup', release, true);
+  document.addEventListener('pointercancel', () => {
+    pointer.down = false;
+    inputLost = true;
+    wake();
+  }, true);
+  for (const type of ['mousedown', 'click', 'dblclick']) {
+    document.addEventListener(type, (event) => {
+      if (!consumed || (event as MouseEvent).detail === 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+    }, true);
+  }
+  document.addEventListener('contextmenu', (event) => {
+    if (replay || !onStage(event.target)) return;
+    track(event);
+    flush();
+    if (!last.step.input_window_enabled || !overPet()) return;
+    event.preventDefault();
+    $('#m-exclude').hidden = watched === null;
+    menu.dataset.window = String(watched ?? '');
+    menu.hidden = false;
+    menu.style.left = `${Math.min(event.clientX, innerWidth - menu.offsetWidth - 8)}px`;
+    menu.style.top = `${Math.min(event.clientY, innerHeight - menu.offsetHeight - 8)}px`;
+    menu.querySelector('button')!.focus();
+  });
+  menu.addEventListener('click', (event) => {
+    const command = (event.target as HTMLElement).closest('button')?.dataset.command;
+    if (!command) return;
+    if (command === 'hide') commands.push({ HideFor: HIDE_MS });
+    else if (command === 'exclude') {
+      const app = desktop.owner(Number(menu.dataset.window));
+      config.excluded_apps.push(app);
+      commands.push({ ExcludeApp: app });
+      windowsDirty = true;
+    } else commands.push(command as PetCommand);
+    menu.hidden = true;
+    wake();
+  });
+
+  const shift = (down: boolean) => {
+    pointer.shift = down;
+    $('#shift').classList.toggle('on', down);
+    wake();
+  };
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') menu.hidden = true;
+    if (event.key === 'Shift') {
+      if (!event.repeat) shift(true);
+      return;
+    }
+    events.push('KeyActivity');
+    wake();
+  }, true);
+  document.addEventListener('keyup', (event) => {
+    if (event.key === 'Shift') shift(false);
+  }, true);
+  window.addEventListener('blur', () => {
+    inputLost = pointer.down;
+    pointer.down = false;
+    shift(false);
+  });
+
+  window.addEventListener('resize', () => {
+    const area = display().work_area;
+    renderer.resize(stage.clientWidth, stage.clientHeight);
+    desktop.layout(area);
+    drawer.style.top = `${area.y + 4}px`;
+    displaysDirty = windowsDirty = true;
+    if (replay) showReplay();
+    else wake();
+  });
+  drawer.style.top = `${display().work_area.y + 4}px`;
+
+  const reconfigure = () => {
+    configDirty = true;
+    wake();
+  };
+  reduced.addEventListener('change', () => {
+    config.reduced_motion = reduced.matches;
+    reconfigure();
+  });
+
+  toolbar.addEventListener('click', (event) => {
+    const button = (event.target as HTMLElement).closest('button');
+    if (!button) return;
+    const { set } = button.dataset;
+    if (set === 'lang') {
+      lang = button.value as Lang;
+      store('lang', lang);
+      translate();
+      replayControls();
+      if (last) telemetry(replay?.current ?? last);
+    } else if (set === 'range') config.activity_range = button.value as PetConfig['activity_range'];
+    else if (set === 'live') config.liveliness = button.value as PetConfig['liveliness'];
+    else if (button.id === 'battery') config.on_battery = !config.on_battery;
+    else if (button.id === 'summon') summon = true;
+    else if (button.id === 'hide') hide = true;
+    else if (button.id === 'debug') {
+      drawer.hidden = !drawer.hidden;
+      button.setAttribute('aria-expanded', String(!drawer.hidden));
+      if (last) telemetry(replay?.current ?? last);
+    }
+    press();
+    if (set === 'range' || set === 'live' || button.id === 'battery') reconfigure();
+    if (button.id === 'summon' || button.id === 'hide') {
+      leaveReplay();
+      wake();
+    }
+  });
+  $<HTMLSelectElement>('#time').addEventListener('change', (event) => {
+    hour = (event.target as HTMLSelectElement).value;
+    wake();
+  });
+
+  $('#hint').hidden = stored('hint') === 'off';
+  $('#hint button').addEventListener('click', () => {
+    $('#hint').hidden = true;
+    store('hint', 'off');
+  });
+
+  replayControls();
+  tick();
+}
+
+translate();
+start().catch((error: unknown) => {
+  console.error(error);
+  const notice = $('#error');
+  notice.hidden = false;
+});

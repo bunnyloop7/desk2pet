@@ -470,6 +470,14 @@ impl PetEngine {
         &self.stats
     }
 
+    pub fn surfaces(&self) -> &[PerchSurface] {
+        &self.surfaces
+    }
+
+    pub fn held_zone(&self) -> Option<GrabZone> {
+        self.hold.as_ref().map(|hold| hold.physics.zone())
+    }
+
     pub fn set_config(&mut self, config: PetConfig) {
         self.profile = config.species.body_profile(config.size_px);
         self.config = config;

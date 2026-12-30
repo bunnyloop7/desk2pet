@@ -1,0 +1,120 @@
+export interface Point { x: number; y: number }
+export interface Rect { x: number; y: number; width: number; height: number }
+
+export type ActionKind =
+  | 'Walk' | 'Run' | 'Jump' | 'Land' | 'Climb' | 'Splat' | 'Sit' | 'DangleLegs' | 'Hang' | 'Peek'
+  | 'Stand' | 'Loaf' | 'Sleep' | 'Stretch' | 'LookAt' | 'Stalk' | 'PawTap' | 'Startle' | 'GrabStart'
+  | 'HoldScruff' | 'HoldArmpits' | 'HoldBelly' | 'HoldBottom' | 'Squirm' | 'Fly';
+
+export type GrabZone = 'Scruff' | 'Armpits' | 'Belly' | 'Bottom' | 'Tail';
+export type InputEvent = 'PrimaryDown' | 'PrimaryUp' | 'SecondaryDown' | 'KeyActivity';
+export type PetCommand = 'ComeHere' | 'Sit' | 'Sleep' | { HideFor: number | null } | { ExcludeApp: string };
+export type WindowEvent =
+  | { Moved: { dx: number; dy: number; speed_px_s: number } }
+  | { Resized: Rect }
+  | 'Minimized' | 'Closed' | 'Maximized' | 'Occluded';
+export type ShellRequest =
+  | 'QueryWindowList' | 'UnwatchWindow' | 'StopFullscreenPoll' | 'ClearStuckHold'
+  | { WatchWindow: number }
+  | { PollFullscreenWindow: { window_id: number; interval_ms: number } };
+
+export interface DisplayInfo {
+  display_id: string;
+  frame: Rect;
+  work_area: Rect;
+  dock_rect: Rect | null;
+  scale_factor: number;
+  refresh_hz: number;
+  is_primary: boolean;
+  notch_inset_top: number;
+}
+
+export interface WindowSnapshot {
+  id: number;
+  owner_name: string;
+  bounds: Rect;
+  z_order: number;
+  is_visible: boolean;
+  is_minimized: boolean;
+  is_maximized: boolean;
+  is_transparent: boolean;
+  alpha: number;
+  is_click_through: boolean;
+  is_on_current_desktop: boolean;
+  is_self: boolean;
+  is_regular_app: boolean;
+  is_cloaked: boolean;
+}
+
+export interface PetConfig {
+  activity_range: 'quiet' | 'normal' | 'free';
+  liveliness: 'quiet' | 'normal' | 'active';
+  size_px: number;
+  reduced_motion: boolean;
+  on_battery: boolean;
+  excluded_apps: string[];
+  convention: 'mac_os' | 'windows';
+}
+
+export interface PetInput {
+  now_ms: number;
+  local_hour: number;
+  cursor: Point;
+  primary_down?: boolean;
+  shift_down?: boolean;
+  input_lost?: boolean;
+  events?: InputEvent[];
+  windows?: WindowSnapshot[];
+  window_events?: WindowEvent[];
+  active_window?: Rect | null;
+  displays_changed?: DisplayInfo[];
+  summon?: boolean;
+  hide?: boolean;
+  commands?: PetCommand[];
+}
+
+export interface StepOutput {
+  position: Point;
+  facing: 'Left' | 'Right';
+  mode: 'Floor' | 'Perch';
+  action: ActionKind;
+  visible: boolean;
+  hold: { position: Point; swing_angle: number; stretch: number; width_ratio: number; limb_lag: number } | null;
+  input_window_enabled: boolean;
+  cursor_shape: 'Default' | 'Hand';
+  interest: number;
+  requests: ShellRequest[];
+  next_wake_ms: number | null;
+}
+
+export interface Color { r: number; g: number; b: number; a: number }
+interface Style { fill: Color | null; stroke: Color | null; stroke_width: number }
+
+export type Shape = Style & (
+  | { type: 'capsule'; x1: number; y1: number; x2: number; y2: number; radius: number }
+  | { type: 'ellipse'; cx: number; cy: number; rx: number; ry: number; rotation: number }
+  | { type: 'polygon'; points: [number, number][] }
+  | { type: 'polyline'; points: [number, number][] }
+  | { type: 'arc'; cx: number; cy: number; radius: number; start: number; end: number }
+);
+
+export interface Part {
+  kind: string;
+  x: number;
+  y: number;
+  rotation_rad: number;
+  scale_x: number;
+  scale_y: number;
+  z_index: number;
+  alpha: number;
+  shapes: Shape[];
+}
+
+export interface Rendered {
+  step: StepOutput;
+  frame: { size_px: number; parts: Part[]; bounding_box: Rect };
+  debug: {
+    grab_zone: GrabZone | null;
+    surfaces: { window_id: number | null; kind: string; span_start: number; span_end: number; anchor_coord: number }[];
+  };
+}

@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>desk2pet</title>
+  </head>
+  <body>
+    <main id="stage">
+      <div id="toolbar" role="toolbar" data-i18n-label="toolbar.label">
+        <div class="group" role="group" data-i18n-label="lang.label">
+          <button type="button" data-set="lang" value="ko" lang="ko">한국어</button>
+          <button type="button" data-set="lang" value="en" lang="en">English</button>
+        </div>
+        <div class="group" role="group" data-i18n-label="range.label">
+          <span data-i18n="range.label"></span>
+          <button type="button" data-set="range" value="quiet" data-i18n="range.quiet"></button>
+          <button type="button" data-set="range" value="normal" data-i18n="range.normal"></button>
+          <button type="button" data-set="range" value="free" data-i18n="range.free"></button>
+        </div>
+        <div class="group" role="group" data-i18n-label="live.label">
+          <span data-i18n="live.label"></span>
+          <button type="button" data-set="live" value="quiet" data-i18n="live.quiet"></button>
+          <button type="button" data-set="live" value="normal" data-i18n="live.normal"></button>
+          <button type="button" data-set="live" value="active" data-i18n="live.active"></button>
+        </div>
+        <div class="group">
+          <button type="button" id="battery" data-i18n="battery"></button>
+          <select id="time" data-i18n-label="time.label">
+            <option value="auto" data-i18n="time.auto"></option>
+            <option value="8" data-i18n="time.morning"></option>
+            <option value="14" data-i18n="time.afternoon"></option>
+            <option value="19" data-i18n="time.evening"></option>
+            <option value="1" data-i18n="time.night"></option>
+          </select>
+        </div>
+        <div class="group">
+          <button type="button" id="summon" data-i18n="summon"></button>
+          <button type="button" id="hide" data-i18n="hide"></button>
+        </div>
+        <div class="group">
+          <button type="button" id="debug" aria-expanded="false" aria-controls="drawer" data-i18n="debug.toggle"></button>
+        </div>
+      </div>
+
+      <div id="windows"></div>
+
+      <footer id="taskbar" data-i18n-label="taskbar.label">
+        <div id="pills"></div>
+        <button type="button" id="restore" data-i18n="taskbar.restore" hidden></button>
+        <span id="shift" data-i18n="taskbar.shift"></span>
+      </footer>
+
+      <aside id="drawer" hidden>
+        <h2 data-i18n="replay.title"></h2>
+        <div class="row">
+          <button type="button" id="r-last" data-i18n="replay.last"></button>
+          <button type="button" id="r-record"></button>
+        </div>
+        <div class="row">
+          <button type="button" id="r-back" data-i18n="replay.back"></button>
+          <button type="button" id="r-forward" data-i18n="replay.forward"></button>
+        </div>
+        <div class="row">
+          <select id="r-speed" data-i18n-label="replay.speed">
+            <option value="1">1.0x</option>
+            <option value="0.5">0.5x</option>
+            <option value="0.25">0.25x</option>
+            <option value="0" data-i18n="replay.paused"></option>
+          </select>
+          <button type="button" id="r-live" data-i18n="replay.live"></button>
+        </div>
+        <p id="r-status" role="status"></p>
+        <h2 data-i18n="tele.title"></h2>
+        <dl>
+          <dt data-i18n="tele.action"></dt><dd id="t-action"></dd>
+          <dt data-i18n="tele.mode"></dt><dd id="t-mode"></dd>
+          <dt data-i18n="tele.interest"></dt><dd><meter id="t-meter" min="0" max="1"></meter> <span id="t-interest"></span></dd>
+          <dt data-i18n="tele.zone"></dt><dd id="t-zone"></dd>
+          <dt data-i18n="tele.stretch"></dt><dd id="t-stretch"></dd>
+          <dt data-i18n="tele.loop"></dt><dd id="t-loop"></dd>
+          <dt data-i18n="tele.draws"></dt><dd id="t-draws"></dd>
+          <dt data-i18n="tele.wake"></dt><dd id="t-wake"></dd>
+          <dt data-i18n="tele.input"></dt><dd id="t-input"></dd>
+          <dt data-i18n="tele.surfaces"></dt><dd id="t-surfaces"></dd>
+        </dl>
+      </aside>
+
+      <div id="hint">
+        <span data-i18n="hint.text"></span>
+        <button type="button" data-i18n-label="hint.close">×</button>
+      </div>
+
+      <canvas id="pet" aria-hidden="true"></canvas>
+
+      <div id="menu" role="menu" data-i18n-label="menu.label" hidden>
+        <button type="button" role="menuitem" data-command="ComeHere" data-i18n="menu.come"></button>
+        <button type="button" role="menuitem" data-command="Sit" data-i18n="menu.sit"></button>
+        <button type="button" role="menuitem" data-command="Sleep" data-i18n="menu.sleep"></button>
+        <button type="button" role="menuitem" data-command="hide" data-i18n="menu.hide30"></button>
+        <button type="button" role="menuitem" data-command="exclude" id="m-exclude" data-i18n="menu.exclude"></button>
+      </div>
+
+      <p id="error" role="alert" data-i18n="load.error" hidden></p>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

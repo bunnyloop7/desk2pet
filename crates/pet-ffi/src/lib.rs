@@ -2,8 +2,9 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr::{null_mut, NonNull};
 
 use pet_core::{
-    DisplayInfo, FullscreenSignal, InputEvent, PetCommand, PetConfig, PetEngine, PetInput, Point,
-    Rect, StepOutput, TrackedWindowEvent, WindowSnapshot, WindowsFullscreenSignal,
+    DisplayInfo, FullscreenSignal, GrabZone, InputEvent, PerchSurface, PetCommand, PetConfig,
+    PetEngine, PetInput, Point, Rect, StepOutput, TrackedWindowEvent, WindowSnapshot,
+    WindowsFullscreenSignal,
 };
 use pet_render::{build_frame, CatAppearance, PetVisualFrame};
 use serde::{Deserialize, Serialize};
@@ -132,9 +133,16 @@ impl From<Input> for PetInput {
 }
 
 #[derive(Serialize)]
-struct Rendered {
+struct Rendered<'a> {
     step: StepOutput,
     frame: PetVisualFrame,
+    debug: Debug<'a>,
+}
+
+#[derive(Serialize)]
+struct Debug<'a> {
+    grab_zone: Option<GrabZone>,
+    surfaces: &'a [PerchSurface],
 }
 
 #[derive(Serialize)]
@@ -166,7 +174,11 @@ fn render(handle: &mut D2pHandle, json: &[u8]) -> Result<Vec<u8>, String> {
     let input: Input = serde_json::from_slice(json).map_err(|e| e.to_string())?;
     let step = handle.engine.step(&input.into());
     let frame = build_frame(&step, handle.engine.config(), &handle.appearance);
-    serde_json::to_vec(&Rendered { step, frame }).map_err(|e| e.to_string())
+    let debug = Debug {
+        grab_zone: handle.engine.held_zone(),
+        surfaces: handle.engine.surfaces(),
+    };
+    serde_json::to_vec(&Rendered { step, frame, debug }).map_err(|e| e.to_string())
 }
 
 fn failure(error: &str) -> Vec<u8> {
