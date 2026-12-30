@@ -1,0 +1,14 @@
+[package]
+name = "pet-ffi"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pet-core = { path = "../pet-core" }
+pet-render = { path = "../pet-render" }
+serde.workspace = true
+serde_json.workspace = true

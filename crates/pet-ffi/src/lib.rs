@@ -1,0 +1,316 @@
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::ptr::{null_mut, NonNull};
+
+use pet_core::{
+    DisplayInfo, FullscreenSignal, InputEvent, PetCommand, PetConfig, PetEngine, PetInput, Point,
+    Rect, StepOutput, TrackedWindowEvent, WindowSnapshot, WindowsFullscreenSignal,
+};
+use pet_render::{build_frame, CatAppearance, PetVisualFrame};
+use serde::{Deserialize, Serialize};
+
+const ABI_VERSION: u32 = 1;
+const MIN_SIZE_PX: f32 = 16.0;
+const MAX_SIZE_PX: f32 = 2048.0;
+const OK: i32 = 0;
+const ERR_ARGUMENT: i32 = -1;
+const ERR_PANIC: i32 = -2;
+
+pub struct D2pHandle {
+    engine: PetEngine,
+    displays: Vec<DisplayInfo>,
+    appearance: CatAppearance,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Fullscreen {
+    Native(bool),
+    WindowsAppBar(bool),
+    WindowsNotificationState(i32),
+    Borderless {
+        windows: Vec<WindowSnapshot>,
+        menu_bar_visible: bool,
+    },
+    SingleWindow {
+        window_id: u64,
+        bounds: Option<Rect>,
+    },
+}
+
+impl From<Fullscreen> for FullscreenSignal {
+    fn from(signal: Fullscreen) -> Self {
+        match signal {
+            Fullscreen::Native(active) => Self::Native(active),
+            Fullscreen::WindowsAppBar(active) => {
+                Self::Windows(WindowsFullscreenSignal::AppBarFullscreen(active))
+            }
+            Fullscreen::WindowsNotificationState(state) => {
+                Self::Windows(WindowsFullscreenSignal::NotificationState(state))
+            }
+            Fullscreen::Borderless {
+                windows,
+                menu_bar_visible,
+            } => Self::Borderless {
+                windows,
+                menu_bar_visible,
+            },
+            Fullscreen::SingleWindow { window_id, bounds } => {
+                Self::SingleWindow { window_id, bounds }
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(default)]
+struct Input {
+    now_ms: u64,
+    local_hour: u8,
+    cursor: Point,
+    cursor_idle_ms: Option<u64>,
+    primary_down: bool,
+    shift_down: bool,
+    input_lost: bool,
+    events: Vec<InputEvent>,
+    windows: Option<Vec<WindowSnapshot>>,
+    window_events: Vec<TrackedWindowEvent>,
+    active_window: Option<Rect>,
+    fullscreen: Option<Fullscreen>,
+    displays_changed: Option<Vec<DisplayInfo>>,
+    resumed_from_sleep: bool,
+    summon: bool,
+    hide: bool,
+    commands: Vec<PetCommand>,
+}
+
+impl Default for Input {
+    fn default() -> Self {
+        Self {
+            now_ms: 0,
+            local_hour: 12,
+            cursor: Point::default(),
+            cursor_idle_ms: None,
+            primary_down: false,
+            shift_down: false,
+            input_lost: false,
+            events: Vec::new(),
+            windows: None,
+            window_events: Vec::new(),
+            active_window: None,
+            fullscreen: None,
+            displays_changed: None,
+            resumed_from_sleep: false,
+            summon: false,
+            hide: false,
+            commands: Vec::new(),
+        }
+    }
+}
+
+impl From<Input> for PetInput {
+    fn from(input: Input) -> Self {
+        Self {
+            now_ms: input.now_ms,
+            local_hour: input.local_hour,
+            cursor: input.cursor,
+            cursor_idle_ms: input.cursor_idle_ms,
+            primary_down: input.primary_down,
+            shift_down: input.shift_down,
+            input_lost: input.input_lost,
+            events: input.events,
+            windows: input.windows,
+            window_events: input.window_events,
+            active_window: input.active_window,
+            fullscreen: input.fullscreen.map(FullscreenSignal::from),
+            displays_changed: input.displays_changed,
+            resumed_from_sleep: input.resumed_from_sleep,
+            summon: input.summon,
+            hide: input.hide,
+            commands: input.commands,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct Rendered {
+    step: StepOutput,
+    frame: PetVisualFrame,
+}
+
+#[derive(Serialize)]
+struct Failure<'a> {
+    error: &'a str,
+}
+
+unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
+    if len == 0 {
+        Some(&[])
+    } else if ptr.is_null() || len > isize::MAX as usize {
+        None
+    } else {
+        Some(std::slice::from_raw_parts(ptr, len))
+    }
+}
+
+fn parse_config(json: &[u8]) -> Option<PetConfig> {
+    if json.is_empty() {
+        return Some(PetConfig::default());
+    }
+    let config: PetConfig = serde_json::from_slice(json).ok()?;
+    (MIN_SIZE_PX..=MAX_SIZE_PX)
+        .contains(&config.size_px)
+        .then_some(config)
+}
+
+fn render(handle: &mut D2pHandle, json: &[u8]) -> Result<Vec<u8>, String> {
+    let input: Input = serde_json::from_slice(json).map_err(|e| e.to_string())?;
+    let step = handle.engine.step(&input.into());
+    let frame = build_frame(&step, handle.engine.config(), &handle.appearance);
+    serde_json::to_vec(&Rendered { step, frame }).map_err(|e| e.to_string())
+}
+
+fn failure(error: &str) -> Vec<u8> {
+    serde_json::to_vec(&Failure { error }).unwrap_or_default()
+}
+
+fn into_raw(buffer: Vec<u8>) -> (*mut u8, usize) {
+    let len = buffer.len();
+    (Box::into_raw(buffer.into_boxed_slice()).cast(), len)
+}
+
+#[no_mangle]
+pub extern "C" fn d2p_abi_version() -> u32 {
+    ABI_VERSION
+}
+
+#[no_mangle]
+pub extern "C" fn d2p_alloc(len: usize) -> *mut u8 {
+    if len == 0 {
+        return NonNull::dangling().as_ptr();
+    }
+    let mut buffer = Vec::new();
+    if buffer.try_reserve_exact(len).is_err() {
+        return null_mut();
+    }
+    buffer.resize(len, 0);
+    into_raw(buffer).0
+}
+
+/// # Safety
+/// `ptr` and `len` must come from one `d2p_alloc` call and must not be freed twice.
+#[no_mangle]
+pub unsafe extern "C" fn d2p_dealloc(ptr: *mut u8, len: usize) {
+    if !ptr.is_null() && len != 0 {
+        drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len)));
+    }
+}
+
+/// # Safety
+/// `ptr` and `len` must come from one `d2p_engine_step_and_render_json` call.
+#[no_mangle]
+pub unsafe extern "C" fn d2p_buffer_free(ptr: *mut u8, len: usize) {
+    d2p_dealloc(ptr, len);
+}
+
+/// # Safety
+/// Each pointer must be readable for its length.
+#[no_mangle]
+pub unsafe extern "C" fn d2p_engine_new(
+    seed: u64,
+    config_json_ptr: *const u8,
+    config_json_len: usize,
+    displays_json_ptr: *const u8,
+    displays_json_len: usize,
+) -> *mut D2pHandle {
+    let (Some(config), Some(displays)) = (
+        bytes(config_json_ptr, config_json_len),
+        bytes(displays_json_ptr, displays_json_len),
+    ) else {
+        return null_mut();
+    };
+    catch_unwind(|| {
+        let config = parse_config(config)?;
+        let displays: Vec<DisplayInfo> = if displays.is_empty() {
+            Vec::new()
+        } else {
+            serde_json::from_slice(displays).ok()?
+        };
+        Some(Box::into_raw(Box::new(D2pHandle {
+            engine: PetEngine::new(seed, config, displays.clone()),
+            displays,
+            appearance: CatAppearance::default(),
+        })))
+    })
+    .ok()
+    .flatten()
+    .unwrap_or(null_mut())
+}
+
+/// # Safety
+/// `handle` must be null or a live handle from `d2p_engine_new`.
+#[no_mangle]
+pub unsafe extern "C" fn d2p_engine_free(handle: *mut D2pHandle) {
+    if !handle.is_null() {
+        drop(Box::from_raw(handle));
+    }
+}
+
+/// # Safety
+/// `handle` must be null or live, the input readable for its length and `out_len` writable.
+#[no_mangle]
+pub unsafe extern "C" fn d2p_engine_step_and_render_json(
+    handle: *mut D2pHandle,
+    input_json_ptr: *const u8,
+    input_json_len: usize,
+    out_len: *mut usize,
+) -> *mut u8 {
+    if out_len.is_null() {
+        return null_mut();
+    }
+    let output = match (handle.as_mut(), bytes(input_json_ptr, input_json_len)) {
+        (Some(handle), Some(input)) => catch_unwind(AssertUnwindSafe(|| render(handle, input)))
+            .unwrap_or_else(|_| Err("internal panic".to_string()))
+            .unwrap_or_else(|error| failure(&error)),
+        _ => failure("invalid argument"),
+    };
+    let (ptr, len) = into_raw(output);
+    out_len.write_unaligned(len);
+    ptr
+}
+
+/// # Safety
+/// `handle` must be null or live and the JSON readable for its length.
+#[no_mangle]
+pub unsafe extern "C" fn d2p_engine_update_config_json(
+    handle: *mut D2pHandle,
+    config_json_ptr: *const u8,
+    config_json_len: usize,
+) -> i32 {
+    let (Some(handle), Some(json)) = (handle.as_mut(), bytes(config_json_ptr, config_json_len))
+    else {
+        return ERR_ARGUMENT;
+    };
+    catch_unwind(AssertUnwindSafe(|| match parse_config(json) {
+        Some(config) => {
+            handle.engine.set_config(config);
+            OK
+        }
+        None => ERR_ARGUMENT,
+    }))
+    .unwrap_or(ERR_PANIC)
+}
+
+/// # Safety
+/// `handle` must be null or a live handle from `d2p_engine_new`.
+#[no_mangle]
+pub unsafe extern "C" fn d2p_engine_reset(handle: *mut D2pHandle, seed: u64) -> i32 {
+    let Some(handle) = handle.as_mut() else {
+        return ERR_ARGUMENT;
+    };
+    catch_unwind(AssertUnwindSafe(|| {
+        let config = handle.engine.config().clone();
+        handle.engine = PetEngine::new(seed, config, handle.displays.clone());
+        OK
+    }))
+    .unwrap_or(ERR_PANIC)
+}

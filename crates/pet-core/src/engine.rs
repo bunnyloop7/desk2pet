@@ -470,6 +470,14 @@ impl PetEngine {
         &self.stats
     }
 
+    pub fn set_config(&mut self, config: PetConfig) {
+        self.profile = config.species.body_profile(config.size_px);
+        self.config = config;
+        if self.hold.is_none() && self.motion.is_none() && self.perch.is_none() {
+            self.position = self.clamp(self.position);
+        }
+    }
+
     pub fn place_at(&mut self, position: Point) {
         self.position = position;
         self.motion = None;

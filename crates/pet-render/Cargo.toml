@@ -1,0 +1,10 @@
+[package]
+name = "pet-render"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+pet-core = { path = "../pet-core" }
+serde.workspace = true
+serde_json.workspace = true

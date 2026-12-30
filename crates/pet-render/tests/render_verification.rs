@@ -1,0 +1,402 @@
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+use pet_core::{
+    foot_slide_error_px, ActionKind, BlendState, CursorShape, Facing, HoldPose, InterruptPriority,
+    MovementMode, OverlayMicroMotion, PetConfig, Point, StepOutput,
+};
+use pet_render::{
+    build_frame, raster_side_px, rasterize_frame, CatAppearance, FrameBudgetTracker, PartKind,
+    PartTransform, PetVisualFrame, RenderStrategy, RgbaBuffer, ShapePrimitive, CACHE_CAP_BYTES,
+};
+
+struct Counting;
+
+thread_local! {
+    static LIVE: Cell<isize> = const { Cell::new(0) };
+}
+
+fn track(delta: isize) {
+    let _ = LIVE.try_with(|live| live.set(live.get() + delta));
+}
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        track(layout.size() as isize);
+        System.alloc(layout)
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        track(-(layout.size() as isize));
+        System.dealloc(ptr, layout)
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+const HOLDS: [ActionKind; 4] = [
+    ActionKind::HoldScruff,
+    ActionKind::HoldArmpits,
+    ActionKind::HoldBelly,
+    ActionKind::HoldBottom,
+];
+
+fn step(action: ActionKind, phase: f32) -> StepOutput {
+    StepOutput {
+        position: Point::new(500.0, 900.0),
+        display_id: "main".to_string(),
+        facing: Facing::Right,
+        mode: MovementMode::Perch,
+        action,
+        priority: InterruptPriority::Autonomous,
+        phase,
+        stride_phase: phase,
+        asleep: action == ActionKind::Sleep,
+        visible: true,
+        blend: None,
+        overlay: OverlayMicroMotion::default(),
+        hold: None,
+        milestone: None,
+        input_window_enabled: false,
+        cursor_shape: CursorShape::default(),
+        interest: 0.0,
+        cursor_poll_hz: 0,
+        decision: None,
+        requests: Vec::new(),
+        next_wake_ms: None,
+    }
+}
+
+fn held(action: ActionKind, stretch: f32) -> StepOutput {
+    let mut out = step(action, 0.25);
+    out.hold = Some(HoldPose {
+        position: out.position,
+        swing_angle: 0.0,
+        stretch,
+        width_ratio: 1.0 / stretch.sqrt(),
+        limb_lag: 0.0,
+    });
+    out
+}
+
+fn frame(out: &StepOutput) -> PetVisualFrame {
+    build_frame(out, &PetConfig::default(), &CatAppearance::default())
+}
+
+fn part(frame: &PetVisualFrame, kind: PartKind) -> &PartTransform {
+    frame
+        .parts
+        .iter()
+        .find(|p| p.kind == kind)
+        .unwrap_or_else(|| panic!("missing {kind:?} in {:?}", frame.action))
+}
+
+fn coverage(image: &RgbaBuffer) -> f32 {
+    let opaque = image
+        .data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[3] > 0)
+        .count();
+    opaque as f32 / (image.width * image.height) as f32
+}
+
+fn assert_sound(frame: &PetVisualFrame) {
+    let size = frame.size_px;
+    assert!(frame.parts.windows(2).all(|p| p[0].z_index <= p[1].z_index));
+    for p in &frame.parts {
+        for value in [p.x, p.y, p.rotation_rad, p.scale_x, p.scale_y, p.alpha] {
+            assert!(value.is_finite(), "{:?} {:?}", frame.action, p.kind);
+        }
+    }
+    for p in &frame.parts {
+        let shapes = serde_json::to_string(&p.shapes).expect("serializable");
+        for key in [
+            "\"cx\":null",
+            "\"cy\":null",
+            "\"x1\":null",
+            "\"y2\":null",
+            "[null",
+            ",null]",
+        ] {
+            assert!(!shapes.contains(key), "{:?} {:?}", frame.action, p.kind);
+        }
+    }
+    let b = frame.bounding_box;
+    assert!(
+        b.width > 0.0 && b.height > 0.0 && b.x >= -0.02 * size && b.y >= -0.02 * size,
+        "{:?} {b:?}",
+        frame.action
+    );
+    assert!(
+        b.right() <= 1.02 * size && b.bottom() <= 1.02 * size,
+        "{:?} {b:?}",
+        frame.action
+    );
+}
+
+#[test]
+fn every_action_renders_finite_visible_cat() {
+    assert_eq!(ActionKind::ALL.len(), 25);
+    let mut images = Vec::new();
+    for action in ActionKind::ALL {
+        for facing in [Facing::Right, Facing::Left] {
+            for phase in [0.0, 0.3, 0.7, 1.0] {
+                let mut out = step(action, phase);
+                out.facing = facing;
+                assert_sound(&frame(&out));
+            }
+        }
+        let built = frame(&step(action, 0.3));
+        assert!(built.parts.len() >= 14, "{action:?}");
+        let image = rasterize_frame(&built, 160, 160);
+        assert_eq!(image.data.len(), 160 * 160 * 4);
+        assert!(coverage(&image) > 0.01, "{action:?}");
+        images.push((action, image));
+    }
+    for (index, (a, left)) in images.iter().enumerate() {
+        for (b, right) in &images[index + 1..] {
+            assert_ne!(left.data, right.data, "{a:?} and {b:?} look identical");
+        }
+    }
+}
+
+#[test]
+fn hold_zones_have_distinct_silhouettes() {
+    let images: Vec<_> = HOLDS
+        .iter()
+        .map(|&a| rasterize_frame(&frame(&held(a, 1.4)), 160, 160))
+        .collect();
+    for i in 0..4 {
+        for j in i + 1..4 {
+            let (mut differ, mut union) = (0usize, 0usize);
+            for (a, b) in images[i]
+                .data
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(images[j].data.as_chunks::<4>().0)
+            {
+                let (a, b) = (a[3] > 127, b[3] > 127);
+                differ += usize::from(a != b);
+                union += usize::from(a || b);
+            }
+            let ratio = differ as f32 / union as f32;
+            println!("silhouette {:?}/{:?} {ratio:.3}", HOLDS[i], HOLDS[j]);
+            assert!(ratio > 0.2, "{:?}/{:?} {ratio}", HOLDS[i], HOLDS[j]);
+        }
+    }
+}
+
+#[test]
+fn armpit_stretch_preserves_volume() {
+    for stretch in [1.0, 1.2, 1.4, 1.6] {
+        let built = frame(&held(ActionKind::HoldArmpits, stretch));
+        assert_sound(&built);
+        let torso = part(&built, PartKind::Torso);
+        assert!((torso.scale_y - stretch).abs() < 0.05);
+        let relative = torso.scale_x.abs() * torso.scale_y / stretch.sqrt();
+        assert!((relative - 1.0).abs() <= 0.05, "{stretch} {relative}");
+    }
+}
+
+#[test]
+fn holding_hands_wrap_the_torso_in_two_layers() {
+    for action in &HOLDS[1..] {
+        let built = frame(&held(*action, 1.3));
+        let back = part(&built, PartKind::BackHand);
+        let front = part(&built, PartKind::FrontHand);
+        let torso = part(&built, PartKind::Torso);
+        assert!(back.alpha > 0.9 && front.alpha > 0.9);
+        assert!(back.z_index < torso.z_index && torso.z_index < front.z_index);
+    }
+    let standing = frame(&step(ActionKind::Stand, 0.0));
+    assert!(standing.parts.iter().all(|p| p.kind != PartKind::FrontHand));
+}
+
+fn blended(from: ActionKind, to: ActionKind, elapsed_ms: u32) -> StepOutput {
+    let mut out = step(to, 0.4);
+    out.blend = Some(BlendState {
+        from_action: from,
+        from_phase: 0.6,
+        to_action: to,
+        elapsed_ms,
+        duration_ms: 100,
+    });
+    out
+}
+
+#[test]
+fn all_transitions_blend_without_snapping() {
+    for from in ActionKind::ALL {
+        for to in ActionKind::ALL {
+            for elapsed in [0, 25, 50, 75, 100] {
+                let built = frame(&blended(from, to, elapsed));
+                assert_sound(&built);
+                if elapsed == 50 {
+                    assert!(coverage(&rasterize_frame(&built, 48, 48)) > 0.01);
+                }
+            }
+            let start = frame(&blended(from, to, 0));
+            let origin = frame(&step(from, 0.6));
+            let end = frame(&blended(from, to, 100));
+            let target = frame(&step(to, 0.4));
+            assert_eq!(start.parts, origin.parts, "{from:?}->{to:?}");
+            assert_eq!(end.parts, target.parts, "{from:?}->{to:?}");
+            let mut previous = start;
+            for elapsed in 1..=100 {
+                let next = frame(&blended(from, to, elapsed));
+                for p in &next.parts {
+                    let Some(q) = previous.parts.iter().find(|q| q.kind == p.kind) else {
+                        assert!(p.alpha < 0.05, "{from:?}->{to:?} {:?} popped in", p.kind);
+                        continue;
+                    };
+                    let moved = (p.x - q.x).hypot(p.y - q.y);
+                    assert!(moved < 8.0, "{from:?}->{to:?} {:?} {moved}", p.kind);
+                    assert!((p.alpha - q.alpha).abs() < 0.05);
+                }
+                previous = next;
+            }
+        }
+    }
+}
+
+#[test]
+fn overlay_micro_motion_changes_only_its_parts() {
+    let base = frame(&step(ActionKind::Sit, 0.2));
+    let with = |edit: fn(&mut OverlayMicroMotion)| {
+        let mut out = step(ActionKind::Sit, 0.2);
+        edit(&mut out.overlay);
+        frame(&out)
+    };
+    let blink = with(|o| o.blink_amount = 1.0);
+    assert_ne!(
+        part(&blink, PartKind::FaceOverlay).shapes,
+        part(&base, PartKind::FaceOverlay).shapes
+    );
+    assert_eq!(part(&blink, PartKind::Torso), part(&base, PartKind::Torso));
+    let ear = with(|o| o.ear_twitch = 1.0);
+    assert_ne!(
+        part(&ear, PartKind::EarLeft).rotation_rad,
+        part(&base, PartKind::EarLeft).rotation_rad
+    );
+    let tail = with(|o| o.tail_flick = 1.0);
+    assert_ne!(
+        part(&tail, PartKind::TailTip).rotation_rad,
+        part(&base, PartKind::TailTip).rotation_rad
+    );
+    let yaw = with(|o| o.head_yaw = 1.0);
+    assert_ne!(
+        part(&yaw, PartKind::FaceOverlay).x,
+        part(&base, PartKind::FaceOverlay).x
+    );
+}
+
+fn paw_positions(frame: &PetVisualFrame) -> Vec<f32> {
+    [PartKind::FrontLegNear, PartKind::BackLegNear]
+        .into_iter()
+        .map(|kind| {
+            let p = part(frame, kind);
+            let (mut x, mut y) = (0.0, 0.0);
+            for shape in &p.shapes {
+                if let ShapePrimitive::Ellipse { cx, cy, .. } = shape {
+                    (x, y) = (*cx, *cy);
+                    break;
+                }
+            }
+            p.x + p.rotation_rad.cos() * p.scale_x * x - p.rotation_rad.sin() * p.scale_y * y
+        })
+        .collect()
+}
+
+#[test]
+fn walking_feet_stay_planted() {
+    let config = PetConfig::default();
+    let stride = config.species.body_profile(config.size_px).stride_px;
+    for action in [ActionKind::Walk, ActionKind::Run, ActionKind::Stalk] {
+        for facing in [Facing::Right, Facing::Left] {
+            let ahead = if facing == Facing::Right { 1.0 } else { -1.0 };
+            let mut halves = [Vec::new(), Vec::new()];
+            for i in 0..100 {
+                let phase = i as f32 / 100.0;
+                let mut out = step(action, phase);
+                out.facing = facing;
+                let built = frame(&out);
+                let contact = built.foot_contact_x.expect("contact");
+                let half = usize::from(phase >= 0.5);
+                assert!((paw_positions(&built)[half] - contact).abs() <= 2.0);
+                halves[half].push((phase * stride, phase, contact * ahead));
+            }
+            for samples in &halves {
+                let anchors: Vec<f32> = samples.iter().map(|s| s.0 + s.2).collect();
+                let low = anchors.iter().copied().fold(f32::MAX, f32::min);
+                let high = anchors.iter().copied().fold(f32::MIN, f32::max);
+                assert!(high - low <= 2.0, "{action:?} {}", high - low);
+                let pairs: Vec<_> = samples.iter().map(|s| (s.0, s.1)).collect();
+                assert!(foot_slide_error_px(&pairs, stride) <= 2.0);
+            }
+        }
+    }
+    assert_eq!(frame(&step(ActionKind::Sleep, 0.0)).foot_contact_x, None);
+}
+
+#[test]
+fn image_cache_stays_within_cap() {
+    let tracker = FrameBudgetTracker::default();
+    assert_eq!(CACHE_CAP_BYTES, 33_554_432);
+    for size in [240.0, 320.0] {
+        let config = PetConfig {
+            size_px: size,
+            ..PetConfig::default()
+        };
+        let cycle: Vec<_> = (0..30)
+            .map(|i| {
+                build_frame(
+                    &step(ActionKind::Walk, i as f32 / 30.0),
+                    &config,
+                    &CatAppearance::default(),
+                )
+            })
+            .collect();
+        let retina = tracker.plan(&cycle, &cycle, 2.0, true);
+        assert_eq!(retina.strategy, RenderStrategy::ArticulatedParts);
+        assert!(retina.bytes > 0 && retina.bytes <= CACHE_CAP_BYTES);
+        let normal = tracker.plan(&cycle, &cycle, 1.0, true);
+        assert_eq!(normal.strategy, RenderStrategy::SpriteCache);
+        assert!(normal.bytes <= CACHE_CAP_BYTES);
+        assert_eq!(
+            tracker.plan(&cycle, &cycle, 1.0, false).sprite_bytes,
+            normal.sprite_bytes * 2
+        );
+        println!(
+            "cache {size}px: sprite@1x {} sprite@2x {} parts@2x {}",
+            normal.sprite_bytes, retina.sprite_bytes, retina.bytes
+        );
+    }
+    assert_eq!(raster_side_px(640, true), 440);
+    assert_eq!(raster_side_px(640, false), 640);
+    assert_eq!(raster_side_px(300, true), 300);
+}
+
+#[test]
+fn repeated_builds_do_not_grow_memory() {
+    let config = PetConfig::default();
+    let appearance = CatAppearance::default();
+    let build = |i: usize| {
+        let out = step(ActionKind::ALL[i % 25], (i % 100) as f32 / 100.0);
+        assert!(build_frame(&out, &config, &appearance).parts.len() >= 14);
+    };
+    (0..100).for_each(build);
+    let before = LIVE.with(Cell::get);
+    (0..10_000).for_each(build);
+    assert_eq!(LIVE.with(Cell::get), before);
+}
+
+#[test]
+fn profile_is_validated() {
+    let json = include_str!("../../../pets/cat/profile.json");
+    assert_eq!(CatAppearance::from_json(json), Ok(CatAppearance::default()));
+    assert!(CatAppearance::from_json("{}").is_err());
+    assert!(CatAppearance::from_json(&json.replace("#FFF4E4", "cream")).is_err());
+}

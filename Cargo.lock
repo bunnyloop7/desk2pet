@@ -23,6 +23,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pet-ffi"
+version = "0.1.0"
+dependencies = [
+ "pet-core",
+ "pet-render",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pet-platform-probe"
 version = "0.1.0"
 dependencies = [
@@ -30,6 +40,15 @@ dependencies = [
  "serde",
  "serde_json",
  "windows-sys",
+]
+
+[[package]]
+name = "pet-render"
+version = "0.1.0"
+dependencies = [
+ "pet-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
