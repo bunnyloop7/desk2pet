@@ -77,14 +77,32 @@ pub fn logical_to_physical(point: Point, physical: &[PhysicalDisplay], logical: 
         })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RestPose {
+    action: ActionKind,
+    facing: Facing,
+    overlay: OverlayMicroMotion,
+    size_px: f32,
+}
+
+impl RestPose {
+    pub fn of(output: &StepOutput, size_px: f32) -> Option<Self> {
+        (output.action.is_rest()
+            && output.blend.is_none()
+            && !output.overlay.active
+            && output.hold.is_none())
+        .then_some(Self {
+            action: output.action,
+            facing: output.facing,
+            overlay: output.overlay,
+            size_px,
+        })
+    }
+}
+
 #[derive(Debug, PartialEq)]
 enum Drawn {
-    Still {
-        action: ActionKind,
-        facing: Facing,
-        overlay: OverlayMicroMotion,
-        size_px: f32,
-    },
+    Still(RestPose),
     Moving(PetVisualFrame),
 }
 
@@ -95,18 +113,13 @@ pub struct RenderGate {
 
 impl RenderGate {
     pub fn admit(&mut self, output: &StepOutput, frame: &PetVisualFrame, side: u32) -> bool {
-        let still = output.action.is_rest()
-            && output.blend.is_none()
-            && !output.overlay.active
-            && output.hold.is_none();
-        let next = if still {
-            Drawn::Still {
-                action: output.action,
-                facing: output.facing,
-                overlay: output.overlay,
-                size_px: frame.size_px,
-            }
+        let next = if let Some(pose) = RestPose::of(output, frame.size_px) {
+            Drawn::Still(pose)
         } else {
+            if matches!(&self.last, Some((Drawn::Moving(last), previous)) if last == frame && *previous == side)
+            {
+                return false;
+            }
             Drawn::Moving(frame.clone())
         };
         let next = Some((next, side));
@@ -190,6 +203,7 @@ fn drive<S: NativeShell>(
 ) -> u64 {
     let mut wakes = 0;
     let mut menus = None;
+    let mut countdown = None;
     loop {
         let now = clock(host.backend(), started);
         let tick = host.tick(now);
@@ -198,12 +212,27 @@ fn drive<S: NativeShell>(
         if tick.quit || remaining == Some(Duration::ZERO) {
             return wakes;
         }
-        let current = (host.tray_menu(now), host.context_menu());
-        if menus.as_ref() != Some(&current) {
-            host.backend_mut().sync_menus(&current.0, &current.1);
+        let next = host
+            .settings()
+            .timed_hide_until_unix_ms
+            .filter(|at| *at != crate::store::HIDE_UNTIL_SUMMONED)
+            .map(|at| {
+                (
+                    at.saturating_sub(now.unix_ms).div_ceil(60_000),
+                    now.utc_offset_minutes,
+                )
+            });
+        if host.take_menu_update() || countdown != next || menus.is_none() {
+            let current = (host.tray_menu(now), host.context_menu());
+            if menus.as_ref() != Some(&current) {
+                host.backend_mut().sync_menus(&current.0, &current.1);
+            }
+            countdown = next;
+            menus = Some(current);
         }
-        let refresh = menu_refresh_in(&current.0, now.unix_ms);
-        menus = Some(current);
+        let refresh = menus
+            .as_ref()
+            .and_then(|(tray, _)| menu_refresh_in(tray, now.unix_ms));
         let shell = host.backend();
         let timeout = wait_timeout(
             mono_ms(started),

@@ -3,11 +3,12 @@ use std::collections::VecDeque;
 use std::hash::{BuildHasher, Hasher};
 use std::io;
 
+use crate::native::RestPose;
 use pet_core::{
     DisplayInfo, FullscreenSignal, InputEvent, PetCommand, PetConfig, PetEngine, PetInput,
     PlatformConvention, Point, Rect, ShellRequest, TrackedWindowEvent, WindowSnapshot, FRAME_MS,
 };
-use pet_render::{build_frame, CatAppearance};
+use pet_render::{build_frame, CatAppearance, PetVisualFrame};
 
 use crate::backend::{
     CursorSample, HotkeyId, MenuAction, PlatformBackend, PlatformEnvironment, PlatformEvent,
@@ -131,6 +132,8 @@ pub struct DesktopHost<B: PlatformBackend> {
     backend: B,
     engine: PetEngine,
     appearance: CatAppearance,
+    still: Option<(RestPose, PetVisualFrame)>,
+    menus_dirty: bool,
     store: SettingsStore,
     settings: AppSettings,
     environment: PlatformEnvironment,
@@ -227,6 +230,8 @@ impl<B: PlatformBackend> DesktopHost<B> {
             backend,
             engine,
             appearance: CatAppearance::default(),
+            still: None,
+            menus_dirty: true,
             store,
             summon_shortcut: settings.summon_shortcut.clone(),
             hide_shortcut: settings.hide_shortcut.clone(),
@@ -336,6 +341,10 @@ impl<B: PlatformBackend> DesktopHost<B> {
             .iter()
             .find(|window| window.id == id)
             .map(|window| window.owner_name.as_str())
+    }
+
+    pub(crate) fn take_menu_update(&mut self) -> bool {
+        std::mem::take(&mut self.menus_dirty)
     }
 
     pub fn context_menu(&self) -> Vec<MenuItem> {
@@ -474,6 +483,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
         }
         let windows = (self.windows_wanted && self.visible).then(|| {
             self.windows_wanted = false;
+            self.menus_dirty = true;
             self.windows = self.backend.query_windows();
             self.windows.clone()
         });
@@ -509,9 +519,6 @@ impl<B: PlatformBackend> DesktopHost<B> {
             self.handle_request(*request, now);
         }
         output.next_wake_ms = self.next_wake(output.next_wake_ms, clock);
-        let frame = output
-            .visible
-            .then(|| build_frame(&output, self.engine.config(), &self.appearance));
         let mut hint = None;
         if self.onboarding_pending() {
             let visible = output.visible && !self.engine.click_through();
@@ -537,8 +544,24 @@ impl<B: PlatformBackend> DesktopHost<B> {
                 _ => {}
             }
         }
-        self.backend.apply_frame(&output, frame.as_ref());
+        let config = self.engine.config();
+        let moving;
+        let frame = if !output.visible {
+            self.still = None;
+            None
+        } else if let Some(key) = RestPose::of(&output, config.size_px) {
+            if !matches!(&self.still, Some((previous, _)) if *previous == key) {
+                self.still = Some((key, build_frame(&output, config, &self.appearance)));
+            }
+            self.still.as_ref().map(|(_, frame)| frame)
+        } else {
+            self.still = None;
+            moving = build_frame(&output, config, &self.appearance);
+            Some(&moving)
+        };
+        self.backend.apply_frame(&output, frame);
         self.backend.show_hint(hint);
+        self.menus_dirty |= self.settings_dirty;
         if std::mem::take(&mut self.settings_dirty) && self.backend.settings_active() {
             let notice = self
                 .notices
@@ -827,6 +850,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
     fn set_watch(&mut self, watch: Option<Watch>) {
         self.backend
             .watch_window(watch.as_ref().map(|watch| watch.id));
+        self.menus_dirty = true;
         self.watch = watch;
     }
 

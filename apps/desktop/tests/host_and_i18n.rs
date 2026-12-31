@@ -1111,3 +1111,26 @@ fn first_run_hints_follow_visibility_language_skip_and_replay() {
         assert!(again.host.backend().hint.is_none());
     }
 }
+
+#[test]
+fn resting_pose_survives_cursor_polls_but_not_resize_or_hiding() {
+    let dir = TempDir::new("idle-pose");
+    let mut rig = Rig::start(&dir, mock(MAC));
+    rig.tick(16);
+    let expected = rig.host.backend().last_frame.clone().unwrap();
+    let phase = output(&rig).phase;
+    for _ in 0..10 {
+        rig.tick(16);
+        assert_eq!(rig.host.backend().last_frame.as_ref(), Some(&expected));
+    }
+    assert_ne!(phase, output(&rig).phase);
+    rig.menu(MenuAction::SetSize(320));
+    assert_eq!(
+        rig.host.backend().last_frame.as_ref().unwrap().size_px,
+        320.0
+    );
+    rig.menu(MenuAction::TimedHide(HidePreset::UntilSummoned));
+    assert!(rig.host.backend().last_frame.is_none());
+    rig.menu(MenuAction::SummonPet);
+    assert!(rig.host.backend().last_frame.is_some());
+}
