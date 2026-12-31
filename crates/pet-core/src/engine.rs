@@ -346,7 +346,7 @@ struct HoldSession {
 #[derive(Clone, Copy, Debug)]
 struct Press {
     origin: Point,
-    local: Point,
+    zone: GrabZone,
 }
 
 #[derive(Clone, Debug)]
@@ -361,6 +361,7 @@ pub struct PetEngine {
     local_hour: u8,
     position: Point,
     facing: Facing,
+    tracking: crate::tracking::Tracking,
     action: ActionKind,
     priority: InterruptPriority,
     started_ms: u64,
@@ -368,6 +369,7 @@ pub struct PetEngine {
     motion: Option<Motion>,
     queue: VecDeque<Step>,
     shown: (ActionKind, f32),
+    shown_facing: Facing,
     blend_from: Option<(ActionKind, f32, u64)>,
     stride_phase: f32,
     hold: Option<HoldSession>,
@@ -416,6 +418,7 @@ impl PetEngine {
             local_hour: 12,
             position: Point::default(),
             facing: Facing::Right,
+            tracking: Default::default(),
             action: ActionKind::Stand,
             priority: InterruptPriority::Autonomous,
             started_ms: 0,
@@ -423,6 +426,7 @@ impl PetEngine {
             motion: None,
             queue: VecDeque::new(),
             shown: (ActionKind::Stand, 0.0),
+            shown_facing: Facing::Right,
             blend_from: None,
             stride_phase: 0.0,
             hold: None,
@@ -804,6 +808,12 @@ impl PetEngine {
         }
     }
 
+    fn face_cursor(&mut self) {
+        if (self.cursor.x - self.position.x).abs() > self.config.size_px * 0.065 {
+            self.face(self.cursor.x);
+        }
+    }
+
     fn speed_of(&self, action: ActionKind) -> f32 {
         let base = match action {
             ActionKind::Run => RUN_SPEED,
@@ -1074,6 +1084,27 @@ impl PetEngine {
         if let Some(motion) = self.motion {
             let duration = self.ends_ms.saturating_sub(self.started_ms).max(1);
             let t = (self.now_ms.saturating_sub(self.started_ms) as f32 / duration as f32).min(1.0);
+            let t = if matches!(
+                self.action,
+                ActionKind::Run | ActionKind::Walk | ActionKind::Stalk
+            ) {
+                // Ease only the ends; stride phase still comes from distance travelled.
+                let ramp = (100.0 / duration as f32).min(0.18);
+                let edge = t.min(1.0 - t);
+                let travel = if edge < ramp {
+                    edge * edge / (2.0 * ramp)
+                } else {
+                    edge - ramp * 0.5
+                };
+                let travel = travel / (1.0 - ramp);
+                if t < 0.5 {
+                    travel
+                } else {
+                    1.0 - travel
+                }
+            } else {
+                t
+            };
             let next = motion.at(t);
             let blocked = self.guard.is_typing(self.now_ms)
                 && input.active_window.is_some_and(|window| {
@@ -1392,7 +1423,12 @@ impl PetEngine {
                 if primary {
                     self.press = Some(Press {
                         origin: input.cursor,
-                        local: Point::new(input.cursor.x - bounds.x, input.cursor.y - bounds.y),
+                        zone: hit_test_grab_zone(
+                            Point::new(input.cursor.x - bounds.x, input.cursor.y - bounds.y),
+                            self.config.size_px,
+                            self.shown_facing,
+                            &self.profile,
+                        ),
                     });
                 }
                 continue;
@@ -1443,7 +1479,7 @@ impl PetEngine {
         match classify_gesture(true, released, moved) {
             Gesture::Lift if !input.input_lost => {
                 self.press = None;
-                self.lift(press.local);
+                self.lift(press.zone);
             }
             Gesture::Poke => {
                 self.press = None;
@@ -1458,8 +1494,7 @@ impl PetEngine {
         }
     }
 
-    fn lift(&mut self, local: Point) {
-        let zone = hit_test_grab_zone(local, self.config.size_px, self.facing, &self.profile);
+    fn lift(&mut self, zone: GrabZone) {
         if zone == GrabZone::Tail {
             let back = Step::still(ActionKind::Startle, InterruptPriority::FallStartle, 600);
             if self.run(vec![back]) {
@@ -1980,7 +2015,7 @@ impl PetEngine {
         let look = Step::still(ActionKind::LookAt, InterruptPriority::Lure, 1_500);
         if asleep {
             self.force(vec![look]);
-            self.face(input.cursor.x);
+            self.face_cursor();
             return;
         }
         match self.lure.band() {
@@ -2008,7 +2043,7 @@ impl PetEngine {
                     self.detach();
                 }
                 self.ends_ms = self.now_ms + 500;
-                self.face(input.cursor.x);
+                self.face_cursor();
                 if started {
                     self.follow(input, dt_ms.min(FRAME_MS));
                 }
@@ -2019,7 +2054,7 @@ impl PetEngine {
                 } else {
                     self.force(vec![look]);
                 }
-                self.face(input.cursor.x);
+                self.face_cursor();
             }
             InterestBand::Ignore | InterestBand::Glance => {
                 if self.following {
@@ -2032,7 +2067,7 @@ impl PetEngine {
 
     fn abandon(&mut self) {
         self.lure.reset();
-        self.face(self.cursor.x);
+        self.face_cursor();
         self.force(vec![Step::still(
             ActionKind::Sit,
             InterruptPriority::Autonomous,
@@ -2172,6 +2207,31 @@ impl PetEngine {
         .or(Some(self.now_ms + FRAME_MS))
     }
 
+    fn track_pose(&mut self, overlay: &mut OverlayMicroMotion) -> bool {
+        if self.hidden || self.settle_until_ms.is_some() || self.config.reduced_motion {
+            self.tracking = Default::default();
+            return false;
+        }
+        let target = if self.hold.is_none()
+            && !self.asleep()
+            && (self.lure.band() >= InterestBand::Glance
+                || (self.priority == InterruptPriority::Lure
+                    && matches!(self.action, ActionKind::LookAt | ActionKind::PawTap))
+                || (self.priority == InterruptPriority::Summon && self.action == ActionKind::Run))
+        {
+            let center = self.center();
+            let dx = self.cursor.x - center.x;
+            let dy = self.cursor.y - center.y;
+            let distance = dx.hypot(dy).max(self.config.size_px * 0.36).max(1.0);
+            Point::new(dx / distance, dy / distance)
+        } else {
+            Point::default()
+        };
+        let (tracking, moving) = self.tracking.sample(self.now_ms, self.facing, target);
+        overlay.tracking = tracking;
+        moving
+    }
+
     fn output(
         &mut self,
         input: &PetInput,
@@ -2189,11 +2249,16 @@ impl PetEngine {
                 duration_ms: BLEND_MS,
             })
         });
-        let next_wake_ms = self.next_wake(blend.is_some(), &overlay);
-        if !self.hidden && !overlay.active && self.lure.band() == InterestBand::Glance {
-            overlay.head_yaw = 0.5 * (input.cursor.x - self.position.x).signum();
-        }
+        let moving = self.track_pose(&mut overlay);
+        let next_wake_ms = self.next_wake(blend.is_some() || moving, &overlay);
         self.shown = (self.action, phase);
+        self.shown_facing = overlay.tracking.turn.map_or(self.facing, |t| {
+            if t.body < 0.0 {
+                Facing::Left
+            } else {
+                Facing::Right
+            }
+        });
         let distance = self.center().distance_to(input.cursor);
         let idle = input
             .cursor_idle_ms
@@ -2212,7 +2277,7 @@ impl PetEngine {
             position: self.position,
             display_id: display_for_rect(&self.displays, &body)
                 .map_or_else(String::new, |d| d.display_id.clone()),
-            facing: self.facing,
+            facing: self.shown_facing,
             mode,
             action: self.action,
             priority: self.priority,

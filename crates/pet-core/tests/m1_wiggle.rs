@@ -415,3 +415,27 @@ fn follow_is_abandoned_when_the_cursor_leaves() {
     assert_eq!(sim.out.action, ActionKind::Sit);
     assert_eq!(sim.out.interest, 0.0);
 }
+
+#[test]
+fn turning_stops_on_hide_and_respects_reduced_motion() {
+    for reduced_motion in [false, true] {
+        let mut sim = Sim::new(
+            14,
+            PetConfig {
+                reduced_motion,
+                ..PetConfig::default()
+            },
+        );
+        sim.input.cursor = Point::new(sim.center().x - 330.0, sim.center().y);
+        sim.input.summon = true;
+        let out = sim.tick(16);
+        assert_eq!(out.overlay.tracking.turn.is_some(), !reduced_motion);
+        sim.input.hide = true;
+        let out = sim.tick(16);
+        assert!(!out.visible && out.next_wake_ms.is_none());
+        assert_eq!(out.overlay.tracking, Default::default());
+        sim.input.summon = true;
+        let out = sim.tick(16);
+        assert!(out.visible && out.overlay.tracking.turn.is_none());
+    }
+}

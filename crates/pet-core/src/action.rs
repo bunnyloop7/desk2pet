@@ -159,6 +159,9 @@ pub struct OverlayMicroMotion {
     pub ear_twitch: f32,
     pub tail_flick: f32,
     pub head_yaw: f32,
+    /// Transient rig controls. The wire frame already contains the projected geometry.
+    #[serde(skip)]
+    pub tracking: crate::TrackingPose,
     pub active: bool,
 }
 

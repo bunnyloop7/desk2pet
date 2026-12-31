@@ -6,6 +6,8 @@ pub mod geometry;
 pub mod interaction;
 pub mod lure;
 pub mod physics;
+mod tracking;
+pub use tracking::{TrackingPose, Turn};
 pub mod windows;
 
 pub use action::{

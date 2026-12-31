@@ -1,6 +1,6 @@
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-use pet_core::{ActionKind, Facing, PetConfig, StepOutput};
+use pet_core::{ActionKind, Facing, PetConfig, Point, StepOutput, Turn};
 
 use crate::palette::{CatAppearance, Color};
 use crate::raster::{part_bounds, union_bounds};
@@ -95,6 +95,31 @@ impl Rig {
 
     fn hands(&mut self, x: f32, y: f32) {
         (self.hand_alpha, self.hand_x, self.hand_y) = (1.0, x, y);
+    }
+
+    fn turn(&mut self, turn: Turn, ahead: f32) {
+        let body = turn.body.abs().min(1.0);
+        let frontal = 1.0 - body * body;
+        let head = turn.head * ahead;
+        let project = |x: f32| 0.5 + (x - 0.5) * body;
+        self.torso_x = project(self.torso_x);
+        self.torso_sy *= 1.0 - 0.25 * frontal * self.torso_rot.sin().abs();
+        self.shadow_x = project(self.shadow_x);
+        self.shadow_w *= 1.0 - 0.24 * frontal;
+        self.tail_x = project(self.tail_x);
+        self.head_x = 0.5 + (self.head_x - 0.5) * (body * 0.68 + head * 0.32);
+        self.head_rot *= head;
+        self.yaw *= head;
+        // As the shoulders come around, the paws pass on separate tracks.
+        let paw = |x: f32, lane: f32| project(x) + lane * frontal * ahead;
+        self.front_near_hx = paw(self.front_near_hx, -0.064);
+        self.front_near_px = paw(self.front_near_px, -0.074);
+        self.front_far_hx = paw(self.front_far_hx, 0.064);
+        self.front_far_px = paw(self.front_far_px, 0.074);
+        self.back_near_hx = paw(self.back_near_hx, -0.083);
+        self.back_near_px = paw(self.back_near_px, -0.101);
+        self.back_far_hx = paw(self.back_far_hx, 0.083);
+        self.back_far_px = paw(self.back_far_px, 0.101);
     }
 
     fn airborne(&mut self, pivot_x: f32, pivot_y: f32) {
@@ -562,6 +587,10 @@ fn rotate(x: f32, y: f32, angle: f32) -> (f32, f32) {
 
 struct Painter<'a> {
     look: &'a CatAppearance,
+    eyes: Point,
+    pitch: f32,
+    ahead: f32,
+    tail_projection: f32,
     size: f32,
     parts: Vec<PartTransform>,
 }
@@ -762,6 +791,7 @@ impl Painter<'_> {
         let swing = -rig.swing * SWING_GAIN;
         let extend = |(x, y): (f32, f32), angle: f32| {
             let (dx, dy) = rotate(t.segment_length, 0.0, angle);
+            let dx = dx * self.tail_projection;
             let (sx, sy) = rotate(x + dx - rig.pivot_x, y + dy - rig.pivot_y, swing);
             let clip = |v: f32| v.clamp(margin, 1.0 - margin);
             let (x, y) = rotate(
@@ -989,10 +1019,10 @@ impl Painter<'_> {
         );
         let turn = rig.yaw.clamp(-1.0, 1.0);
         let yaw = turn * 0.129;
-        let (dx, dy) = rotate(yaw * scale.0, 0.0, rig.head_rot);
+        let (dx, dy) = rotate(yaw * scale.0, self.pitch * 0.031 * scale.1, rig.head_rot);
         let mut shapes = Vec::with_capacity(21);
         let lid = (1.0 - open * 3.5).clamp(0.0, 1.0);
-        let gaze = turn * 0.008;
+        let gaze = (turn * 0.005 + self.eyes.x * 0.007).clamp(-0.010, 0.010);
         for side in [-1.0, 1.0] {
             let side_turn = (turn * side).max(0.0);
             let perspective = 1.0 - 0.57 * side_turn * side_turn;
@@ -1004,7 +1034,7 @@ impl Painter<'_> {
                 let w = 0.063 * grow * perspective;
                 let h = 0.059 * grow * open;
                 let px = x + gaze * perspective;
-                let py = y - h * 0.07;
+                let py = y + h * (self.eyes.y * 0.115 - 0.025);
                 shapes.push(self.ellipse(x, y, w, h, Self::flat(c.eyes.fade(alpha))));
                 shapes.push(self.ellipse(
                     px,
@@ -1014,14 +1044,14 @@ impl Painter<'_> {
                     Self::flat(ink.fade(alpha)),
                 ));
                 shapes.push(self.ellipse(
-                    px - w * 0.31,
+                    px - w * 0.31 * self.ahead,
                     py - h * 0.38,
                     w * 0.24,
                     h * 0.262,
                     Self::flat(WHITE.fade(alpha)),
                 ));
                 shapes.push(self.ellipse(
-                    px + w * 0.33,
+                    px + w * 0.33 * self.ahead,
                     py + h * 0.31,
                     w * 0.107,
                     h * 0.103,
@@ -1269,18 +1299,32 @@ pub fn build_frame(
         rig = from.blend(&rig, smoothstep(blend.weight()));
     }
     let overlay = step.overlay;
-    let ahead = facing_sign(step.facing);
+    let tracking = overlay.tracking;
+    let facing = step.facing;
+    let ahead = facing_sign(facing);
+    if let Some(turn) = tracking.turn {
+        rig.turn(turn, ahead);
+    }
     rig.eye_open *= 1.0 - finite(overlay.blink_amount).clamp(0.0, 1.0);
     rig.ear_right += finite(overlay.ear_twitch) * 0.35;
     rig.ear_left -= finite(overlay.ear_twitch) * 0.2;
     rig.tail_1 += finite(overlay.tail_flick) * 0.25;
     rig.tail_2 += finite(overlay.tail_flick) * 0.6;
     let yaw = finite(overlay.head_yaw).clamp(-1.0, 1.0) * ahead;
-    rig.yaw += yaw * 0.6;
-    rig.head_x += yaw * 0.012;
+    let look = tracking.head;
+    rig.yaw += yaw * 0.53 + look.x * ahead * 0.26;
+    rig.head_x += yaw * 0.012 + look.x * ahead * 0.014;
+    rig.head_y += look.y * 0.023;
+    rig.head_rot += look.y * 0.114 * rig.yaw;
+    rig.ear_left -= 0.11 * look.y;
+    rig.ear_right += 0.11 * look.y;
 
     let mut painter = Painter {
         look: appearance,
+        eyes: Point::new(tracking.eyes.x * ahead, tracking.eyes.y),
+        pitch: look.y,
+        ahead,
+        tail_projection: tracking.turn.map_or(1.0, |t| t.tail * ahead),
         size,
         parts: Vec::with_capacity(15),
     };
@@ -1298,20 +1342,20 @@ pub fn build_frame(
             (part.x, part.y) = (pivot.0 + dx, pivot.1 + dy);
             part.rotation_rad += swing;
         }
-        if step.facing == Facing::Left {
+        if facing == Facing::Left {
             part.x = size - part.x;
             part.rotation_rad = -part.rotation_rad;
             part.scale_x = -part.scale_x;
         }
     }
 
-    painter.backdrop(&rig, step.facing);
+    painter.backdrop(&rig, facing);
     let mut parts = painter.parts;
     let grounded = matches!(
         step.action,
         ActionKind::Walk | ActionKind::Run | ActionKind::Stalk
     );
-    let foot_contact_x = (grounded && blend.is_none()).then(|| {
+    let foot_contact_x = (grounded && blend.is_none() && tracking.turn.is_none()).then(|| {
         let paw = if step.phase.rem_euclid(1.0) < 0.5 {
             rig.front_near_px
         } else {

@@ -479,3 +479,49 @@ fn eyes_and_silhouette_remain_readable_at_small_sizes() {
         }
     }
 }
+
+#[test]
+fn a_real_reversal_moves_the_face_and_tail_through_the_center() {
+    use pet_core::{DisplayInfo, PetEngine, PetInput, Rect};
+    let screen = Rect::new(0.0, 0.0, 1560.0, 950.0);
+    let display = DisplayInfo {
+        display_id: "main".into(),
+        frame: screen,
+        work_area: screen,
+        dock_rect: None,
+        scale_factor: 1.0,
+        refresh_hz: 60.0,
+        is_primary: true,
+        notch_inset_top: 0.0,
+    };
+    for size_px in [160.0, 240.0, 320.0] {
+        let config = PetConfig {
+            size_px,
+            ..PetConfig::default()
+        };
+        let mut pet = PetEngine::new(42, config.clone(), vec![display.clone()]);
+        let mut input = PetInput {
+            now_ms: 1000,
+            local_hour: 13,
+            cursor: Point::new(300.0, 650.0),
+            ..Default::default()
+        };
+        let appearance = CatAppearance::default();
+        let mut prev = build_frame(&pet.step(&input), &config, &appearance);
+        let mut crossed = false;
+        for i in 0..24 {
+            input.now_ms += 16;
+            input.summon = i == 0;
+            let next = build_frame(&pet.step(&input), &config, &appearance);
+            assert_sound(&next);
+            let face = part(&next, PartKind::FaceOverlay);
+            crossed |= (face.x - size_px * 0.5).abs() < size_px * 0.05;
+            for (kind, limit) in [(PartKind::FaceOverlay, 0.085), (PartKind::TailTip, 0.123)] {
+                let dx = (part(&next, kind).x - part(&prev, kind).x).abs();
+                assert!(dx < size_px * limit, "{size_px} {kind:?} at {i}: {dx}");
+            }
+            prev = next;
+        }
+        assert!(crossed && part(&prev, PartKind::FaceOverlay).x < size_px * 0.4);
+    }
+}

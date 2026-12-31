@@ -485,3 +485,19 @@ fn lost_button_up_releases_cleanly() {
         );
     }
 }
+
+#[test]
+fn lifting_during_a_turn_uses_the_side_that_was_pressed() {
+    let mut sim = Sim::new(42, PetConfig::default());
+    sim.input.cursor = Point::new(sim.center().x - 360.0, sim.center().y);
+    sim.input.summon = true;
+    sim.tick(16);
+    assert_eq!(sim.out.facing, Facing::Right);
+    let scruff = sim.zone_point(GrabZone::Scruff);
+    sim.press(scruff);
+    sim.run(96);
+    assert_eq!(sim.out.facing, Facing::Left);
+    sim.input.cursor.x += 12.0;
+    sim.tick(16);
+    assert_eq!(sim.engine.held_zone(), Some(GrabZone::Scruff));
+}
