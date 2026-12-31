@@ -91,6 +91,9 @@ mod native {
 
     pub fn smoke(duration: Duration) -> Result<(), String> {
         let report = native::smoke(Backend::new, duration)?;
+        if report.pet_buttons != pet_render::PetLook::ALL.len() {
+            return Err("the pet picker was unavailable".into());
+        }
         let json = serde_json::to_string(&report).map_err(|error| error.to_string())?;
         println!("{json}");
         Ok(())

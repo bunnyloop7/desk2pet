@@ -177,6 +177,50 @@ pub(crate) mod native {
         });
     }
 
+    pub fn portraits(
+        form: &SettingsForm,
+    ) -> impl Iterator<Item = (pet_render::PetLook, &MenuItem)> {
+        form.rows
+            .iter()
+            .flat_map(|row| &row.choices)
+            .filter_map(|item| match item.action {
+                Some(MenuAction::SetLook(look)) => Some((look, item)),
+                _ => None,
+            })
+    }
+
+    pub fn portrait_action(index: usize) -> Option<MenuAction> {
+        FORM.with(|value| {
+            let form = value.borrow();
+            let (look, _) = portraits(form.as_ref()?).nth(index)?;
+            Some(MenuAction::SetLook(look))
+        })
+    }
+
+    pub fn portrait(look: pet_render::PetLook) -> pet_render::PetVisualFrame {
+        use pet_core::{PetConfig, PetEngine, PetInput, Point};
+        use pet_render::{build_frame_with_look, PetAppearance};
+        let config = PetConfig {
+            species: look.species(),
+            size_px: 160.0,
+            reduced_motion: true,
+            ..PetConfig::default()
+        };
+        let mut sample = PetEngine::new(7, config, Vec::new());
+        let step = sample.step(&PetInput {
+            now_ms: 1000,
+            local_hour: 12,
+            cursor: Point::new(-1000.0, -1000.0),
+            ..PetInput::default()
+        });
+        build_frame_with_look(
+            &step,
+            sample.config(),
+            &PetAppearance::default(),
+            Some(look),
+        )
+    }
+
     pub fn install(form: Option<SettingsForm>) {
         FORM.with(|value| *value.borrow_mut() = form);
     }

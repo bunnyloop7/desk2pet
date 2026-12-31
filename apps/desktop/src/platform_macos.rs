@@ -525,6 +525,7 @@ unsafe fn menu_target_class() -> Id {
         &[
             (c"choose:", menu_chosen),
             (c"changePreference:", preferences::changed),
+            (c"selectPet:", preferences::select_pet),
             (c"toggleGuide:", preferences::toggle_guide),
         ],
         &[],
@@ -1589,6 +1590,10 @@ impl NativeShell for MacBackend {
 
     fn frames_rendered(&self) -> u64 {
         self.frames
+    }
+
+    fn activate_pet_button(&self, index: usize) -> bool {
+        self.preferences.activate_pet_button(index)
     }
 
     fn settings_requests(&self) -> u64 {

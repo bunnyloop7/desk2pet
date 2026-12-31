@@ -1564,6 +1564,10 @@ impl NativeShell for WindowsBackend {
         self.frames
     }
 
+    fn activate_pet_button(&self, index: usize) -> bool {
+        self.preferences.activate_pet_button(index)
+    }
+
     fn settings_requests(&self) -> u64 {
         self.settings_requests
     }

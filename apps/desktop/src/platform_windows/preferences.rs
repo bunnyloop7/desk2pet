@@ -1,18 +1,21 @@
 use super::*;
 use crate::settings::{native, SettingsForm};
-use windows_sys::Win32::Graphics::Gdi::{CreateFontIndirectW, COLOR_BTNFACE, HFONT};
+use windows_sys::Win32::Graphics::Gdi::{CreateBitmap, CreateFontIndirectW, COLOR_BTNFACE, HFONT};
 use windows_sys::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, GetDpiForWindow, SystemParametersInfoForDpi,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetDlgItem, IsDialogMessageW, IsWindow, SendMessageW, SetWindowTextW, CBN_SELCHANGE,
+    CreateIconIndirect, DestroyIcon, GetDlgItem, IsDialogMessageW, IsWindow, SendMessageW,
+    SetWindowTextW, BM_SETCHECK, BM_SETIMAGE, BS_ICON, BS_PUSHLIKE, BS_RADIOBUTTON, CBN_SELCHANGE,
     CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL, CB_RESETCONTENT, CB_SETCURSEL, CW_USEDEFAULT,
-    IDC_ARROW, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SWP_NOMOVE, SWP_NOZORDER, SW_SHOW,
-    WM_COMMAND, WM_DPICHANGED, WM_SETFONT, WS_CAPTION, WS_CHILD, WS_SYSMENU, WS_TABSTOP,
-    WS_VISIBLE, WS_VSCROLL,
+    HICON, ICONINFO, IDC_ARROW, IMAGE_ICON, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SWP_NOMOVE,
+    SWP_NOZORDER, SW_SHOW, WM_COMMAND, WM_DPICHANGED, WM_SETFONT, WS_CAPTION, WS_CHILD, WS_SYSMENU,
+    WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
+const GALLERY: i32 = 54;
+const FIRST_PET: usize = 50;
 const FIRST_CHOICE: usize = 100;
 const STYLE: u32 = WS_CAPTION | WS_SYSMENU;
 
@@ -28,6 +31,11 @@ unsafe extern "system" fn proc(window: HWND, message: u32, w: WPARAM, l: LPARAM)
                         push(PlatformEvent::MenuAction(action));
                     }
                 }
+            }
+        }
+        WM_COMMAND if (FIRST_PET..FIRST_CHOICE).contains(&w) => {
+            if let Some(action) = native::portrait_action(w - FIRST_PET) {
+                push(PlatformEvent::MenuAction(action));
             }
         }
         WM_COMMAND if w == 14 => {
@@ -92,12 +100,45 @@ unsafe fn create() -> HWND {
         CW_USEDEFAULT,
         CW_USEDEFAULT,
         480,
-        490,
+        490 + GALLERY,
         null_mut(),
         null_mut(),
         class.hInstance,
         null(),
     )
+}
+
+struct Portrait(HICON);
+
+impl Portrait {
+    unsafe fn new(look: pet_render::PetLook, side: u32) -> Option<Self> {
+        let surface = Surface::new(side)?;
+        let pixels = rasterize_frame(&native::portrait(look), side, side);
+        let bytes = convert_pixels(pixels.data, true);
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), surface.bits, bytes.len());
+        SelectObject(surface.context, surface.previous);
+        let opaque = vec![0u16; (side.div_ceil(16) * side) as usize];
+        let mask = CreateBitmap(side as i32, side as i32, 1, 1, opaque.as_ptr().cast());
+        if mask.is_null() {
+            return None;
+        }
+        let icon = CreateIconIndirect(&ICONINFO {
+            fIcon: 1,
+            hbmMask: mask,
+            hbmColor: surface.bitmap,
+            ..Default::default()
+        });
+        DeleteObject(mask);
+        (!icon.is_null()).then(|| Self(icon))
+    }
+}
+
+impl Drop for Portrait {
+    fn drop(&mut self) {
+        unsafe {
+            DestroyIcon(self.0);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -106,9 +147,22 @@ pub(super) struct Preferences {
     window: HWND,
     dpi: u32,
     font: HFONT,
+    portraits: Vec<Option<Portrait>>,
 }
 
 impl Preferences {
+    pub fn activate_pet_button(&self, index: usize) -> bool {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{BM_CLICK, BM_GETIMAGE};
+        unsafe {
+            let button = GetDlgItem(self.window, (FIRST_PET + index) as i32);
+            if button.is_null() || SendMessageW(button, BM_GETIMAGE, IMAGE_ICON as usize, 0) == 0 {
+                return false;
+            }
+            SendMessageW(button, BM_CLICK, 0, 0);
+        }
+        true
+    }
+
     pub fn active(&self) -> bool {
         self.requested || !self.window.is_null()
     }
@@ -127,6 +181,7 @@ impl Preferences {
             if IsWindow(self.window) == 0 {
                 self.window = null_mut();
                 self.dpi = 0;
+                self.portraits.clear();
                 native::install(None);
                 self.clear_font();
             } else if GetDpiForWindow(self.window) != self.dpi {
@@ -154,7 +209,7 @@ impl Preferences {
                 left: 0,
                 top: 0,
                 right: px(480),
-                bottom: px(490),
+                bottom: px(490 + GALLERY),
             };
             AdjustWindowRectExForDpi(&mut bounds, STYLE, 0, 0, dpi);
             SetWindowPos(
@@ -205,8 +260,30 @@ impl Preferences {
         label(10, [24, 20, 270, 22], &form.hint);
         let button = control(14, "BUTTON", WS_TABSTOP, [294, 12, 162, 30]);
         SetWindowTextW(button, wide(form.guide_label).as_ptr());
+        let mut icons = Vec::new();
+        for (i, (look, item)) in native::portraits(form).enumerate() {
+            let icon = Portrait::new(look, px(38) as u32);
+            let x = 24 + 47 * i as i32 + 6 * (i / 3) as i32;
+            let button = control(
+                FIRST_PET + i,
+                "BUTTON",
+                (BS_ICON | BS_RADIOBUTTON | BS_PUSHLIKE) as u32,
+                [x, 85, 44, 44],
+            );
+            SetWindowTextW(button, wide(&item.label).as_ptr());
+            SendMessageW(
+                button,
+                BM_SETIMAGE,
+                IMAGE_ICON as usize,
+                icon.as_ref().map_or(0, |p| p.0 as LPARAM),
+            );
+            SendMessageW(button, BM_SETCHECK, usize::from(item.checked), 0);
+            ShowWindow(button, if icon.is_some() { SW_SHOW } else { SW_HIDE });
+            icons.push(icon);
+        }
+        self.portraits = icons;
         for (i, row) in form.rows.iter().enumerate() {
-            let y = 54 + 34 * i as i32;
+            let y = 54 + 34 * i as i32 + if i == 0 { 0 } else { GALLERY };
             label(20 + i, [24, y + 3, 174, 23], &row.label);
             let combo = control(
                 FIRST_CHOICE + i,
@@ -221,8 +298,8 @@ impl Preferences {
             SendMessageW(combo, CB_SETCURSEL, row.selected, 0);
             EnableWindow(combo, i32::from(row.choices.len() > 1));
         }
-        label(11, [24, 407, 432, 30], &form.shortcuts);
-        label(12, [24, 438, 432, 46], &form.notice);
+        label(11, [24, 407 + GALLERY, 432, 30], &form.shortcuts);
+        label(12, [24, 438 + GALLERY, 432, 46], &form.notice);
         if !previous.is_null() && previous != self.font {
             DeleteObject(previous);
         }

@@ -29,6 +29,9 @@ pub trait NativeShell: PlatformBackend {
     fn next_check_in(&self) -> Option<Duration>;
     fn frames_rendered(&self) -> u64;
     fn settings_requests(&self) -> u64;
+    fn activate_pet_button(&self, _index: usize) -> bool {
+        false
+    }
     fn menu_entries(&self) -> u64;
 }
 
@@ -284,6 +287,7 @@ pub struct SmokeReport {
     pub windows: usize,
     pub frames_rendered: u64,
     pub menu_items: u64,
+    pub pet_buttons: usize,
     pub wakes: u64,
     pub elapsed_ms: u64,
 }
@@ -325,6 +329,20 @@ fn smoke_in<S: NativeShell>(
     let (mut host, signaled) = open(create()?, AppPaths::at(dir.clone()), server, started)?;
     relaunch_wakes(&mut host, &signaled, dir)?;
     let wakes = drive(&mut host, started, Some(duration));
+    let mut pet_buttons = 0;
+    if host.backend().settings_active() {
+        for (index, look) in pet_render::PetLook::ALL.into_iter().enumerate().rev() {
+            if !host.backend().activate_pet_button(index) {
+                return Err(format!("missing pet button for {look:?}"));
+            }
+            host.tick(clock(host.backend(), started));
+            if host.settings().look != Some(look) || host.engine_config().species != look.species()
+            {
+                return Err(format!("pet button did not select {look:?}"));
+            }
+            pet_buttons += 1;
+        }
+    }
     let elapsed_ms = started.elapsed().as_millis() as u64;
     let displays = host.backend_mut().query_displays().len();
     let windows = host.backend_mut().query_windows().len();
@@ -351,6 +369,7 @@ fn smoke_in<S: NativeShell>(
         windows,
         frames_rendered,
         menu_items,
+        pet_buttons,
         wakes,
         elapsed_ms,
     })
