@@ -629,8 +629,26 @@ unsafe fn status_item() -> Id {
     item
 }
 
+unsafe extern "C" fn reopen(_: Id, _: Sel, _: Id, _: bool) -> bool {
+    signal(|signals| {
+        signals.events.extend([
+            PlatformEvent::MenuAction(crate::backend::MenuAction::SummonPet),
+            PlatformEvent::MenuAction(crate::backend::MenuAction::OpenSettings),
+        ]);
+    });
+    false
+}
+
 unsafe fn observe() -> Id {
-    let observer: Id = msg!(msg!(observer_class(), c"alloc"; Id), c"init"; Id);
+    let observer_type = observer_class();
+    class_addMethod(
+        observer_type,
+        sel_registerName(c"applicationShouldHandleReopen:hasVisibleWindows:".as_ptr()),
+        reopen as *const c_void,
+        c"c@:@c".as_ptr(),
+    );
+    let observer: Id = msg!(msg!(observer_type, c"alloc"; Id), c"init"; Id);
+    msg!(application(), c"setDelegate:", observer => Id; ());
     let local: Id = msg!(class(c"NSNotificationCenter"), c"defaultCenter"; Id);
     let shared: Id = msg!(workspace(), c"notificationCenter"; Id);
     let subscriptions: [(Id, &CStr, Id); 5] = [
@@ -1253,6 +1271,7 @@ impl Drop for MacBackend {
             let shared: Id = msg!(workspace(), c"notificationCenter"; Id);
             msg!(local, c"removeObserver:", self.observer => Id; ());
             msg!(shared, c"removeObserver:", self.observer => Id; ());
+            msg!(application(), c"setDelegate:", null_mut() => Id; ());
             msg!(self.observer, c"release"; ());
         }
     }

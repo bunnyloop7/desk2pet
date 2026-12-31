@@ -50,6 +50,10 @@ jobs:
           node-version: 22
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - run: cargo run --locked -p pet-platform-probe -- windows-m0-check --json
+      - name: Verify local desktop package
+        run: node apps/desktop/scripts/package.mjs
+      - run: cargo run --locked -p pet-desktop -- --smoke-native 2
       - name: Web build and test
         working-directory: apps/web
         run: npm ci && npm run build && npm test
@@ -68,6 +72,9 @@ jobs:
           node-version: 22
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - name: Verify local desktop package
+        run: node apps/desktop/scripts/package.mjs
+      - run: cargo run --locked -p pet-desktop -- --smoke-native 2
       - name: Web build and test
         working-directory: apps/web
         run: npm ci && npm run build && npm test

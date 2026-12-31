@@ -1,3 +1,8 @@
+#![cfg_attr(
+    all(windows, feature = "desktop-bundle"),
+    windows_subsystem = "windows"
+)]
+
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
