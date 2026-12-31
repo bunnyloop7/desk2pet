@@ -204,6 +204,15 @@ impl MicroMotionScheduler {
         self.burst.is_some()
     }
 
+    /// Start and end a rest gesture at the same neutral pose, even after a long sleep.
+    pub(crate) fn phase(&self, now_ms: u64) -> f32 {
+        let Some(burst) = self.burst else { return 0.0 };
+        let t = (now_ms.saturating_sub(burst.start_ms) as f32
+            / (burst.end_ms - burst.start_ms) as f32)
+            .min(1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+
     pub fn stop(&mut self, now_ms: u64) -> Option<(u64, u64)> {
         self.next_ms = None;
         self.burst
@@ -252,7 +261,10 @@ impl MicroMotionScheduler {
             ..OverlayMicroMotion::default()
         };
         match burst.kind {
-            0 => overlay.blink_amount = wave,
+            0 => {
+                let t = ((now - burst.start_ms) as f32 / 200.0).min(1.0);
+                overlay.blink_amount = (t * std::f32::consts::PI).sin().max(0.0).powi(2);
+            }
             1 => overlay.ear_twitch = wave,
             2 => overlay.tail_flick = wave,
             _ if window.sleeping => overlay.ear_twitch = wave * 0.5,

@@ -61,6 +61,16 @@ pub struct BodyProfile {
     pub stride_px: f32,
 }
 
+impl BodyProfile {
+    pub fn stride_for(&self, action: crate::ActionKind) -> f32 {
+        if self.species == PetSpecies::Cat && action == crate::ActionKind::Run {
+            self.stride_px * 2.0
+        } else {
+            self.stride_px
+        }
+    }
+}
+
 impl PetSpecies {
     pub fn body_profile(self, size_px: f32) -> BodyProfile {
         let (max_stretch, sag, ungrabbable): (f32, f32, &'static [GrabZone]) = match self {

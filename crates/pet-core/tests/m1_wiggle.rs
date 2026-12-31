@@ -439,3 +439,26 @@ fn turning_stops_on_hide_and_respects_reduced_motion() {
         assert!(out.visible && out.overlay.tracking.turn.is_none());
     }
 }
+
+#[test]
+fn a_close_glance_settles_without_a_chase_or_continuous_redraw() {
+    let mut sim = Sim::new(13, PetConfig::default());
+    assert!(sim.engine.play(ActionKind::Sit));
+    sim.run(300);
+    let center = sim.center();
+    sim.input.cursor = Point::new(center.x + 108.0, center.y - 36.0);
+    let glance = sim.tick(16);
+    assert!(glance.overlay.tracking.eyes.x > glance.overlay.tracking.head.x);
+    assert!(glance.overlay.tracking.eyes.y < 0.0);
+    assert_eq!(sim.out.next_wake_ms, Some(sim.input.now_ms + 16));
+    sim.run(600);
+    assert_eq!(sim.center(), center);
+    assert_eq!(sim.out.action, ActionKind::Sit);
+    assert!(sim.out.next_wake_ms.unwrap() > sim.input.now_ms + 100);
+    let still = sim.out.overlay;
+    assert_eq!(sim.tick(64).overlay, still);
+    assert_eq!(sim.out.phase, 0.0);
+    sim.engine.set_click_through(true);
+    sim.run(600);
+    assert_eq!(sim.out.overlay.tracking, Default::default());
+}

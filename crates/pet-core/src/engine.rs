@@ -381,6 +381,7 @@ pub struct PetEngine {
     hidden: bool,
     lure: InterestTracker,
     following: bool,
+    follow_velocity: Point,
     micro: MicroMotionScheduler,
     move_budget: MotionBudget,
     micro_budget: MotionBudget,
@@ -438,6 +439,7 @@ impl PetEngine {
             hidden: false,
             lure: InterestTracker::default(),
             following: false,
+            follow_velocity: Point::default(),
             micro: MicroMotionScheduler::default(),
             move_budget: MotionBudget::default(),
             micro_budget: MotionBudget::default(),
@@ -728,6 +730,9 @@ impl PetEngine {
     }
 
     fn phase(&self) -> f32 {
+        if self.action.is_rest() {
+            return self.micro.phase(self.now_ms);
+        }
         if self.action.is_stride_locked() && (self.motion.is_some() || self.following) {
             return self.stride_phase;
         }
@@ -1126,7 +1131,7 @@ impl PetEngine {
 
     fn move_to(&mut self, next: Point) {
         if self.action.is_stride_locked() {
-            let stride = self.profile.stride_px;
+            let stride = self.profile.stride_for(self.action);
             let advanced = self.stride_phase * stride + self.position.distance_to(next);
             self.stride_phase = stride_phase_for_distance(advanced, stride);
         }
@@ -2031,7 +2036,9 @@ impl PetEngine {
                 }
                 let action = if self.lure.band() == InterestBand::Stalk {
                     ActionKind::Stalk
-                } else if distance > 300.0 {
+                } else if distance > 300.0
+                    || (self.following && self.action == ActionKind::Run && distance > 265.0)
+                {
                     ActionKind::Run
                 } else {
                     ActionKind::Walk
@@ -2045,6 +2052,7 @@ impl PetEngine {
                 self.ends_ms = self.now_ms + 500;
                 self.face_cursor();
                 if started {
+                    self.follow_velocity = Point::default();
                     self.follow(input, dt_ms.min(FRAME_MS));
                 }
             }
@@ -2094,25 +2102,46 @@ impl PetEngine {
             self.stats.comfort = (self.stats.comfort + 0.05).min(1.0);
             return;
         }
-        if (FOLLOW_NEAR_PX..=FOLLOW_FAR_PX).contains(&distance) || distance < 1.0 {
-            return;
-        }
         let speed = match self.action {
             ActionKind::Run => RUN_SPEED,
             ActionKind::Stalk => STALK_SPEED,
             _ => CHASE_SPEED,
         } * self.scale();
         let gap = distance - FOLLOW_OFFSET_PX;
-        let step = (speed * dt_ms.min(50) as f32 / 1000.0).min(gap.abs()) * gap.signum();
+        let velocity = if (FOLLOW_NEAR_PX..=FOLLOW_FAR_PX).contains(&distance) || distance < 1.0 {
+            Point::default()
+        } else {
+            let rate = (gap * 7.5).clamp(-speed, speed) / distance;
+            Point::new(
+                (input.cursor.x - center.x) * rate,
+                (input.cursor.y - center.y) * rate,
+            )
+        };
+        let dt = dt_ms.min(50) as f32;
+        let response = 1.0 - (-dt / 42.0).exp2();
+        let ease = |from: f32, to: f32| {
+            let next = from + (to - from) * response;
+            if next.abs() < 0.25 {
+                0.0
+            } else {
+                next
+            }
+        };
+        let current = &mut self.follow_velocity;
+        current.x = ease(current.x, velocity.x);
+        current.y = ease(current.y, velocity.y);
+        let offset = Point::new(current.x * dt / 1000.0, current.y * dt / 1000.0);
         let next = self.clamp(Point::new(
-            self.position.x + (input.cursor.x - center.x) / distance * step,
-            self.position.y + (input.cursor.y - center.y) / distance * step,
+            self.position.x + offset.x,
+            self.position.y + offset.y,
         ));
         let blocked = self.guard.is_typing(self.now_ms)
             && input
                 .active_window
                 .is_some_and(|window| inside_window_interior(next, &window));
-        if !blocked {
+        if blocked {
+            self.follow_velocity = Point::default();
+        } else {
             self.move_to(next);
         }
     }
@@ -2212,18 +2241,27 @@ impl PetEngine {
             self.tracking = Default::default();
             return false;
         }
-        let target = if self.hold.is_none()
-            && !self.asleep()
-            && (self.lure.band() >= InterestBand::Glance
-                || (self.priority == InterruptPriority::Lure
-                    && matches!(self.action, ActionKind::LookAt | ActionKind::PawTap))
-                || (self.priority == InterruptPriority::Summon && self.action == ActionKind::Run))
-        {
-            let center = self.center();
-            let dx = self.cursor.x - center.x;
-            let dy = self.cursor.y - center.y;
-            let distance = dx.hypot(dy).max(self.config.size_px * 0.36).max(1.0);
-            Point::new(dx / distance, dy / distance)
+        let center = self.center();
+        let dx = self.cursor.x - center.x;
+        let dy = self.cursor.y - center.y;
+        let distance = dx.hypot(dy);
+        let watching = self.lure.band() >= InterestBand::Glance
+            || (self.priority == InterruptPriority::Lure
+                && matches!(self.action, ActionKind::LookAt | ActionKind::PawTap))
+            || (self.priority == InterruptPriority::Summon && self.action == ActionKind::Run);
+        let attention = if self.hold.is_some() || self.asleep() || self.click_through {
+            0.0
+        } else if watching {
+            1.0
+        } else if self.action.is_rest() && !self.guard.is_working(self.now_ms) {
+            // A nearby pointer draws a glance without adding chase interest.
+            ((1.15 - distance / self.config.size_px.max(1.0)) * 1.8).clamp(0.0, 0.72)
+        } else {
+            0.0
+        };
+        let target = if attention > 0.0 {
+            let scale = attention / distance.max(self.config.size_px * 0.36).max(1.0);
+            Point::new(dx * scale, dy * scale)
         } else {
             Point::default()
         };

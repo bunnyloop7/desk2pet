@@ -313,8 +313,19 @@ fn paw_positions(frame: &PetVisualFrame) -> Vec<f32> {
 #[test]
 fn walking_feet_stay_planted() {
     let config = PetConfig::default();
-    let stride = config.species.body_profile(config.size_px).stride_px;
     for action in [ActionKind::Walk, ActionKind::Run, ActionKind::Stalk] {
+        let stride = if action == ActionKind::Run {
+            88.0
+        } else {
+            44.0
+        };
+        assert_eq!(
+            stride,
+            config
+                .species
+                .body_profile(config.size_px)
+                .stride_for(action)
+        );
         for facing in [Facing::Right, Facing::Left] {
             let ahead = if facing == Facing::Right { 1.0 } else { -1.0 };
             let mut halves = [Vec::new(), Vec::new()];
@@ -432,6 +443,19 @@ fn ears_paws_and_tail_stay_inside_the_sprite_during_motion() {
                         out.overlay.tail_flick = sign;
                         out.overlay.head_yaw = sign;
                         check(&out);
+                        if !kind.is_held() && !out.asleep {
+                            let gaze = Point::new(sign * 0.475, -0.88);
+                            out.overlay.tracking.head = gaze;
+                            out.overlay.tracking.eyes = gaze;
+                            for body in [-1.0, 0.0, 1.0] {
+                                out.overlay.tracking.turn = Some(pet_core::Turn {
+                                    head: (body + 0.35_f32).min(1.0),
+                                    body,
+                                    tail: (body - 0.4).max(-1.0),
+                                });
+                                check(&out);
+                            }
+                        }
                     }
                     if kind.is_held() {
                         for lag in [-1.0, 1.0] {

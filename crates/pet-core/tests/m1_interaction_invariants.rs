@@ -247,7 +247,14 @@ fn walking_running_climbing_keep_feet_planted() {
                         previous = sim.out.position;
                         samples.push((distance, sim.out.stride_phase));
                     }
-                    let stride = species.body_profile(size).stride_px;
+                    let profile = species.body_profile(size);
+                    let stride = profile.stride_for(action);
+                    let expected = if species == PetSpecies::Cat && action == ActionKind::Run {
+                        88.0
+                    } else {
+                        44.0
+                    };
+                    assert!((stride - size * expected / 240.0).abs() < 0.0001);
                     let error = foot_slide_error_px(&samples, stride);
                     assert!(distance > stride * 2.0, "{action:?} {distance}");
                     assert!(error <= 2.0, "{species:?} {size} {action:?}: {error}");

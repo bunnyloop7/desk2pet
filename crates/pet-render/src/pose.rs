@@ -1,6 +1,6 @@
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-use pet_core::{ActionKind, Facing, PetConfig, Point, StepOutput, Turn};
+use pet_core::{ActionKind, BodyProfile, Facing, PetConfig, Point, StepOutput, Turn};
 
 use crate::palette::{CatAppearance, Color};
 use crate::raster::{part_bounds, union_bounds};
@@ -200,8 +200,8 @@ impl Stride {
         } else {
             let swing = q - 0.5;
             (
-                anchor + self.length * (swing - 0.25),
-                ground - self.lift * (TAU * swing).sin().max(0.0),
+                anchor + self.length * (smoothstep(2.0 * swing) - swing - 0.25),
+                ground - self.lift * (TAU * swing).sin().powi(2),
             )
         }
     }
@@ -217,7 +217,8 @@ impl Stride {
 struct Posing<'a> {
     step: &'a StepOutput,
     look: &'a CatAppearance,
-    stride: f32,
+    profile: BodyProfile,
+    size: f32,
 }
 
 impl Posing<'_> {
@@ -232,7 +233,7 @@ impl Posing<'_> {
         let bump = (PI * phase).sin().max(0.0);
         let shape = self.look.stride;
         let gait = Stride {
-            length: self.stride,
+            length: self.profile.stride_for(action) / self.size,
             lift: shape.walk_lift,
             front: shape.front_anchor,
             back: shape.back_anchor,
@@ -240,23 +241,42 @@ impl Posing<'_> {
         let mut r = standing();
         match action {
             Walk => {
-                let bob = 0.008 * (2.0 * TAU * phase).cos();
-                r.yaw = 0.665;
-                r.torso_y += bob;
-                r.head_y += bob;
-                r.head_rot += 0.025 * wave;
-                r.tail_1 += 0.10 * wave;
-                r.ear_right += 0.04 * wave;
-                r.tail_2 += 0.25 * wave;
+                let angle = TAU * phase;
+                let bob = (2.0 * angle).cos();
+                r.yaw = 0.64 + 0.042 * wave;
+                r.torso_y += 0.011 * bob;
+                r.torso_rot += 0.034 * wave;
+                r.head_y += 0.009 * (2.0 * angle - 0.76).cos();
+                r.head_rot += 0.041 * (angle - 0.47).sin();
+                r.tail_y += 0.012 * bob;
+                r.tail_0 += 0.12 * wave;
+                r.tail_1 += 0.14 * (angle - 0.86).sin();
+                r.tail_2 += 0.31 * (angle - 1.68).sin();
+                r.ear_right += 0.065 * (angle - 0.52).sin();
+                r.ear_left -= 0.044 * (angle - 0.78).sin();
                 gait.apply(&mut r, phase);
             }
             Run => {
                 r.torso(0.45, 0.716, FRAC_PI_2, 0.93, 1.42);
-                let bounce = (2.0 * TAU * phase).cos();
-                r.head(0.641, 0.565 + 0.015 * bounce, 0.075 + 0.035 * wave);
-                r.torso_y += 0.010 * bounce;
-                r.ear_left -= 0.10 * wave;
-                r.tail(0.30, 0.64, -2.33, -2.32, -1.88 + 0.2 * wave);
+                let angle = TAU * phase;
+                let bounce = angle.cos();
+                r.head(
+                    0.642 + 0.008 * wave,
+                    0.557 + 0.018 * (angle - 0.69).cos(),
+                    0.064 + 0.048 * wave,
+                );
+                r.torso_y += 0.018 * bounce;
+                r.torso_sx -= 0.052 * bounce;
+                r.torso_sy += 0.061 * bounce;
+                r.ear_left -= 0.12 * (angle - 0.82).sin();
+                r.ear_right += 0.084 * (angle - 1.11).sin();
+                r.tail(
+                    0.297,
+                    0.655 + 0.025 * bounce,
+                    -2.33 + 0.08 * wave,
+                    -2.32 + 0.16 * (angle - 0.6).sin(),
+                    -1.83 + 0.27 * (angle - 1.4).sin(),
+                );
                 r.ear_flat = 0.3;
                 r.yaw = 0.784;
                 Stride {
@@ -268,15 +288,21 @@ impl Posing<'_> {
                 .apply(&mut r, phase);
             }
             Stalk => {
-                let wiggle = (4.0 * TAU * phase).sin();
+                let wiggle = (2.0 * TAU * phase).sin();
                 r.torso(0.45, 0.76, FRAC_PI_2 + 0.03 * wiggle, 0.8, 1.35);
-                r.head(0.642, 0.67, 0.05);
+                r.head(0.642, 0.672 + 0.005 * wiggle, 0.045 + 0.025 * wave);
                 r.yaw = 0.701;
                 r.front_near(0.62, 0.80, 0.0, 0.0);
                 r.front_far(0.56, 0.80, 0.0, 0.0);
                 r.back_near(0.30, 0.76 + 0.02 * wiggle, 0.0, 0.0);
                 r.back_far(0.37, 0.76 - 0.02 * wiggle, 0.0, 0.0);
-                r.tail(0.28, 0.74, -2.9, -2.7 + 0.3 * wiggle, -2.1);
+                r.tail(
+                    0.28,
+                    0.712,
+                    -2.8,
+                    -2.24 + 0.25 * wave,
+                    -1.54 + 0.34 * (TAU * phase - 0.84).sin(),
+                );
                 (r.wide, r.ear_flat) = (0.8, 0.15);
                 gait.apply(&mut r, phase);
             }
@@ -339,7 +365,7 @@ impl Posing<'_> {
                 r = sitting();
                 r.airborne(0.45, 0.72);
                 r.torso(0.468, 0.615, 0.2, 1.025, 1.1);
-                r.head(0.53, 0.387, 0.02);
+                r.head(0.53, 0.403, 0.02);
                 let swing = 0.07 * (2.0 * TAU * phase).sin();
                 r.front_near(0.56, 0.54, 0.66, 0.70);
                 r.front_far(0.50, 0.54, 0.57, 0.70);
@@ -428,10 +454,27 @@ impl Posing<'_> {
             }
             PawTap => {
                 r = sitting();
-                r.front_near_px += (0.89 - r.front_near_px) * bump;
-                r.front_near_py += (0.60 - r.front_near_py) * bump;
-                r.head_rot = 0.12 * bump;
-                (r.yaw, r.wide) = (0.6, 0.5);
+                let windup = pulse(phase, 0.0, 0.18, 0.38);
+                let strike = pulse(phase, 0.12, 0.394, 0.90);
+                let lift = 0.42 * pulse(phase, 0.075, 0.344, 0.93)
+                    + 0.58 * pulse(phase, 0.275, 0.416, 0.68);
+                let settle = pulse(phase, 0.53, 0.72, 0.99);
+                let pitch = self.step.overlay.tracking.head.y;
+                r.front_near_hx += 0.057 * strike;
+                r.front_near_hy -= 0.031 * lift;
+                r.front_near_px += (0.899 - r.front_near_px) * strike + 0.029 * windup;
+                r.front_near_py -= (0.382 - 0.075 * pitch) * lift;
+                r.torso_rot += 0.125 * strike - 0.069 * windup;
+                r.head_rot = 0.13 * strike - 0.17 * windup - 0.061 * settle;
+                r.head_x += 0.022 * strike - 0.024 * windup;
+                r.head_y += 0.032 * windup - 0.024 * strike + 0.018 * settle;
+                r.ear_left -= 0.27 * windup;
+                r.ear_right += 0.27 * settle;
+                r.tail_2 += 0.54 * windup - 0.33 * settle;
+                r.eye_open = 1.0 - pulse(phase, 0.55, 0.66, 0.805);
+                r.happy = settle;
+                r.fore_pad = strike;
+                (r.yaw, r.wide) = (0.4 + 0.27 * strike, 0.65 * windup + 0.28 * strike);
             }
             Startle => {
                 r.torso(0.424, 0.628, FRAC_PI_2, 1.12, 1.216);
@@ -523,12 +566,13 @@ impl Posing<'_> {
         (r.fore_pad, r.hind_pad) = match action {
             GrabStart | HoldArmpits | HoldScruff | Squirm | Fly | Splat => (1.0, 1.0),
             Hang | DangleLegs | HoldBottom => (0.0, 1.0),
-            PawTap => (bump, 0.0),
+            PawTap => (r.fore_pad, 0.0),
             _ => (0.0, 0.0),
         };
         r.gape = match action {
             Startle | GrabStart | HoldArmpits => 1.0,
-            PawTap | Run | Fly => 0.72,
+            PawTap => 0.83 * r.fore_pad,
+            Run | Fly => 0.72,
             _ => 0.0,
         };
         if let Some(hold) = self.step.hold.filter(|_| action.is_held()) {
@@ -567,6 +611,12 @@ fn finite(value: f32) -> f32 {
     } else {
         0.0
     }
+}
+
+fn pulse(phase: f32, start: f32, peak: f32, end: f32) -> f32 {
+    let up = (phase - start) / (peak - start);
+    let down = (end - phase) / (end - peak);
+    smoothstep(up.min(down).clamp(0.0, 1.0))
 }
 
 fn smoothstep(t: f32) -> f32 {
@@ -1255,7 +1305,7 @@ impl Painter<'_> {
             (rig.front_far_hx, rig.front_far_hy),
             (rig.front_far_px, rig.front_far_py),
             rig.front_alpha,
-            rig.fore_pad,
+            rig.fore_pad * rig.hind_pad,
         );
         self.torso(rig);
         self.leg(
@@ -1272,6 +1322,15 @@ impl Painter<'_> {
             rig.front_alpha,
             rig.fore_pad,
         );
+        if rig.fore_pad > rig.hind_pad {
+            if let Some(paw) = self
+                .parts
+                .iter_mut()
+                .find(|p| p.kind == PartKind::FrontLegNear)
+            {
+                paw.z_index = PartKind::FaceOverlay as i32;
+            }
+        }
         self.head(rig);
         self.parts.sort_by_key(|p| p.z_index);
     }
@@ -1290,13 +1349,21 @@ pub fn build_frame(
     let posing = Posing {
         step,
         look: appearance,
-        stride: config.species.body_profile(size).stride_px / size,
+        profile: config.species.body_profile(size),
+        size,
     };
     let mut rig = posing.pose(step.action, step.phase);
     let blend = step.blend.filter(|b| b.weight() < 1.0);
     if let Some(blend) = blend {
         let from = posing.pose(blend.from_action, blend.from_phase);
         rig = from.blend(&rig, smoothstep(blend.weight()));
+        if step.action == ActionKind::Sit && blend.from_action.is_stride_locked() {
+            let landing = (PI * blend.weight()).sin().powi(2);
+            rig.torso_sy -= 0.072 * landing;
+            rig.torso_y += 0.013 * landing;
+            rig.head_y += 0.027 * landing;
+            rig.ear_flat += 0.15 * landing;
+        }
     }
     let overlay = step.overlay;
     let tracking = overlay.tracking;
