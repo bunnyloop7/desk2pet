@@ -41,6 +41,8 @@ impl Row {
 pub struct SettingsForm {
     pub title: String,
     pub hint: String,
+    pub guide_label: &'static str,
+    pub guide_action: MenuAction,
     pub rows: Vec<Row>,
     pub shortcuts: String,
     pub notice: String,
@@ -55,6 +57,7 @@ impl SettingsForm {
         settings: &AppSettings,
         tray: Vec<MenuItem>,
         shortcuts: (Option<&str>, Option<&str>),
+        showing_guide: bool,
         notice: String,
     ) -> Self {
         let label = |key| text(settings.locale, key);
@@ -133,6 +136,16 @@ impl SettingsForm {
             |key, chord: Option<&str>| format!("{}  {}", label(key), chord.unwrap_or("—"));
         Self {
             title: label(Message::SettingsTitle).into(),
+            guide_label: label(if showing_guide {
+                Message::OnboardingSkip
+            } else {
+                Message::ReplayOnboarding
+            }),
+            guide_action: if showing_guide {
+                MenuAction::SkipGuide
+            } else {
+                MenuAction::ReplayGuide
+            },
             hint: label(Message::SettingsHint).into(),
             rows,
             shortcuts: format!(
@@ -165,6 +178,10 @@ pub(crate) mod native {
 
     pub fn install(form: Option<SettingsForm>) {
         FORM.with(|value| *value.borrow_mut() = form);
+    }
+
+    pub fn guide_action() -> Option<MenuAction> {
+        FORM.with(|value| Some(value.borrow().as_ref()?.guide_action.clone()))
     }
 
     pub fn choice(row: usize, index: usize) -> Option<MenuAction> {

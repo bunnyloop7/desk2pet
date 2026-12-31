@@ -678,6 +678,8 @@ fn reaches_the_host(platform: PlatformConvention, action: MenuAction) {
         MenuAction::ExcludeApp(app) => assert_eq!(stored.pet.excluded_apps, vec![app]),
         MenuAction::Locale(locale) => assert_eq!(stored.locale, locale),
         MenuAction::OpenSettings => assert_eq!(rig.host.backend().settings_opened, 1),
+        MenuAction::SkipGuide => assert!(stored.onboarding_completed),
+        MenuAction::ReplayGuide => assert!(rig.host.onboarding_pending()),
         MenuAction::Quit => assert!(tick.quit),
     }
 }
@@ -1051,5 +1053,61 @@ fn wake_releases_a_held_pet_even_if_the_mouse_up_was_lost() {
         rig.run(2500);
         assert_eq!(rig.host.backend().invalidations, 1);
         assert!(output(&rig).visible);
+    }
+}
+
+#[test]
+fn first_run_hints_follow_visibility_language_skip_and_replay() {
+    for platform in [MAC, WINDOWS] {
+        let dir = TempDir::new("guide");
+        let mut rig = Rig::start(&dir, mock(platform));
+        rig.tick(16);
+        let first = rig.host.backend().hint.as_ref().unwrap();
+        assert!(first.text.contains("커서"));
+        assert!(first.rect.x >= 0.0 && first.rect.right() <= 1500.0);
+        assert!(first.rect.y >= 30.0 && first.rect.bottom() <= 950.0);
+        rig.menu(MenuAction::Locale(Locale::En));
+        rig.tick(7_000);
+        assert!(rig
+            .host
+            .backend()
+            .hint
+            .as_ref()
+            .unwrap()
+            .text
+            .contains("lift"));
+        rig.send(PlatformEvent::Fullscreen(FullscreenSignal::Native(true)));
+        assert!(rig.host.backend().hint.is_none());
+        rig.tick(30_000);
+        assert!(rig.host.onboarding_pending());
+        rig.send(PlatformEvent::Fullscreen(FullscreenSignal::Native(false)));
+        assert!(rig
+            .host
+            .backend()
+            .hint
+            .as_ref()
+            .unwrap()
+            .text
+            .contains("lift"));
+        rig.tick(7_000);
+        assert!(rig
+            .host
+            .backend()
+            .hint
+            .as_ref()
+            .unwrap()
+            .text
+            .contains("Hide"));
+        rig.tick(7_000);
+        assert!(rig.host.backend().hint.is_none());
+        assert!(saved(&dir).onboarding_completed);
+        rig.menu(MenuAction::ReplayGuide);
+        assert!(rig.host.backend().hint.is_some());
+        rig.menu(MenuAction::SkipGuide);
+        assert!(rig.host.backend().hint.is_none());
+        rig.host.shutdown().unwrap();
+        let mut again = Rig::start(&dir, mock(platform));
+        again.tick(16);
+        assert!(again.host.backend().hint.is_none());
     }
 }

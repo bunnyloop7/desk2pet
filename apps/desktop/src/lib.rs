@@ -1,6 +1,7 @@
 pub mod backend;
 pub mod crash_guard;
 mod fsio;
+pub mod guide;
 pub mod host;
 pub mod i18n;
 pub mod instance;

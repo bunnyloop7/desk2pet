@@ -80,9 +80,9 @@ messages! {
         "Settings could not be saved. Check disk space and folder permissions."
     ),
     OnboardingLure => ("커서를 좌우로 흔들어 펫을 불러 보세요.", "Wiggle the cursor to lure your pet."),
-    OnboardingLift => ("펫을 잡아서 들어 보세요.", "Grab your pet and pick it up."),
-    OnboardingHide => ("펫을 숨겼다가 다시 불러 보세요.", "Hide your pet, then call it back."),
-    OnboardingSkip => ("건너뛰기", "Skip"),
+    OnboardingLift => ("펫 위에 잠깐 머문 뒤 끌어 올려 보세요.", "Hover briefly, then drag to lift your pet."),
+    OnboardingHide => ("트레이 메뉴에서 숨겼다가 다시 불러 보세요.", "Hide and call your pet from the tray menu."),
+    OnboardingSkip => ("안내 건너뛰기", "Skip introduction"),
     OnboardingLaunchAtLogin => ("컴퓨터를 켤 때 함께 시작할까요?", "Start when your computer starts?"),
     SettingsHint => ("변경한 설정은 바로 적용됩니다.", "Changes take effect immediately."),
     Disconnected => ("연결이 끊긴 모니터", "Disconnected display"),

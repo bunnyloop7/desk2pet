@@ -750,6 +750,90 @@ impl Drop for Panel {
     }
 }
 
+struct HintWindow {
+    panel: Panel,
+    scale: f32,
+    font: windows_sys::Win32::Graphics::Gdi::HFONT,
+    text: &'static str,
+}
+
+impl HintWindow {
+    fn new(scale: f32, affinity: u32) -> Option<Self> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_SETFONT};
+        const CENTER: u32 = 1;
+        const CENTER_IMAGE: u32 = 0x200;
+        let window = unsafe {
+            CreateWindowExW(
+                WS_EX_TOPMOST
+                    | WS_EX_TOOLWINDOW
+                    | WS_EX_NOACTIVATE
+                    | WS_EX_LAYERED
+                    | WS_EX_TRANSPARENT,
+                wide("STATIC").as_ptr(),
+                null(),
+                WS_POPUP | CENTER | CENTER_IMAGE,
+                0,
+                0,
+                1,
+                1,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            )
+        };
+        if window.is_null() {
+            return None;
+        }
+        let panel = Panel {
+            window,
+            rect: None,
+            shown: false,
+        };
+        let font = unsafe {
+            SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA);
+            if affinity != WDA_NONE && SetWindowDisplayAffinity(window, affinity) == 0 {
+                return None;
+            }
+            let font = preferences::system_font((scale * BASE_DPI).round() as u32);
+            SendMessageW(window, WM_SETFONT, font as usize, 0);
+            font
+        };
+        Some(Self {
+            panel,
+            scale,
+            font,
+            text: "",
+        })
+    }
+
+    fn show(&mut self, rect: PixelRect, text: &'static str) {
+        if self.text != text {
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::SetWindowTextW(
+                    self.panel.window,
+                    wide(text).as_ptr(),
+                );
+            }
+            self.text = text;
+        }
+        self.panel.place(rect);
+        self.panel.show();
+    }
+}
+
+impl Drop for HintWindow {
+    fn drop(&mut self) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_SETFONT};
+        unsafe {
+            SendMessageW(self.panel.window, WM_SETFONT, 0, 0);
+            if !self.font.is_null() {
+                DeleteObject(self.font);
+            }
+        }
+    }
+}
+
 struct Tray {
     window: HWND,
     added: bool,
@@ -926,6 +1010,8 @@ pub struct WindowsBackend {
     watched: Option<Watched>,
     poll_hz: u16,
     frames: u64,
+    hint: Option<HintWindow>,
+    affinity: u32,
     preferences: preferences::Preferences,
     settings_requests: u64,
 }
@@ -981,6 +1067,8 @@ impl WindowsBackend {
             watched: None,
             poll_hz: 0,
             frames: 0,
+            hint: None,
+            affinity: WDA_NONE,
             preferences: preferences::Preferences::default(),
             settings_requests: 0,
         })
@@ -1228,7 +1316,35 @@ impl PlatformBackend for WindowsBackend {
             WDA_NONE
         };
         unsafe {
+            self.affinity = affinity;
             SetWindowDisplayAffinity(self.picture.window, affinity);
+            SetWindowDisplayAffinity(self.input.window, affinity);
+            self.hint = None;
+        }
+    }
+
+    fn show_hint(&mut self, hint: Option<crate::guide::Hint>) {
+        let Some(hint) = hint else {
+            self.hint = None;
+            return;
+        };
+        let center = hint.rect.center();
+        let scale = self
+            .layout
+            .displays
+            .iter()
+            .find(|display| display.frame.contains(center))
+            .map_or(1.0, |display| display.scale_factor);
+        let rect = self.layout.pixels(hint.rect, center, scale);
+        if self
+            .hint
+            .as_ref()
+            .is_none_or(|window| window.scale != scale)
+        {
+            self.hint = HintWindow::new(scale, self.affinity);
+        }
+        if let Some(window) = &mut self.hint {
+            window.show(rect, hint.text);
         }
     }
 

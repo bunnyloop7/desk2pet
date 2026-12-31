@@ -525,6 +525,7 @@ unsafe fn menu_target_class() -> Id {
         &[
             (c"choose:", menu_chosen),
             (c"changePreference:", preferences::changed),
+            (c"toggleGuide:", preferences::toggle_guide),
         ],
         &[],
     )
@@ -1077,6 +1078,7 @@ pub struct MacBackend {
     active_checked: Option<Instant>,
     poll_hz: u16,
     frames: u64,
+    hint: Option<(Panel, Id, &'static str)>,
     preferences: preferences::Preferences,
     settings_requests: u64,
 }
@@ -1132,6 +1134,7 @@ impl MacBackend {
                 active_checked: None,
                 poll_hz: 0,
                 frames: 0,
+                hint: None,
                 preferences: preferences::Preferences::default(),
                 settings_requests: 0,
             })
@@ -1377,6 +1380,55 @@ impl PlatformBackend for MacBackend {
     }
 
     fn set_capture_exclusion(&mut self, _enabled: bool) {}
+
+    fn show_hint(&mut self, hint: Option<crate::guide::Hint>) {
+        let Some(hint) = hint else {
+            self.hint = None;
+            return;
+        };
+        let _pool = Pool::new();
+        unsafe {
+            if self.hint.is_none() {
+                let Ok(mut panel) = Panel::new(true) else {
+                    return;
+                };
+                panel.place(hint.rect);
+                let Some(empty) = string("") else { return };
+                let field = msg!(class(c"NSTextField"), c"labelWithString:", empty.0 => CfRef; Id);
+                msg!(field, c"setAlignment:", 1 => isize; ());
+                let view = msg!(panel.window, c"contentView"; Id);
+                msg!(view, c"setWantsLayer:", true => bool; ());
+                let layer = msg!(view, c"layer"; Id);
+                let color = msg!(class(c"NSColor"), c"windowBackgroundColor"; Id);
+                msg!(layer, c"setBackgroundColor:", msg!(color, c"CGColor"; Id) => Id; ());
+                msg!(layer, c"setCornerRadius:", 14.0 => f64; ());
+                msg!(panel.window, c"setHasShadow:", true => bool; ());
+                msg!(view, c"addSubview:", field => Id; ());
+                self.hint = Some((panel, field, ""));
+            }
+            if let Some((panel, field, previous)) = &mut self.hint {
+                if *previous != hint.text {
+                    let Some(title) = string(hint.text) else {
+                        return;
+                    };
+                    msg!(*field, c"setStringValue:", title.0 => CfRef; ());
+                    *previous = hint.text;
+                }
+                if panel.frame.map(|r| r.width) != Some(hint.rect.width) || !panel.shown {
+                    let frame = CgRect {
+                        origin: CgPoint { x: 6.0, y: 8.0 },
+                        size: CgSize {
+                            width: f64::from(hint.rect.width) - 12.0,
+                            height: 20.0,
+                        },
+                    };
+                    msg!(*field, c"setFrame:", frame => CgRect; ());
+                }
+                panel.place(hint.rect);
+                panel.show();
+            }
+        }
+    }
 
     fn invalidate_surface(&mut self) {
         self.gate.reset();

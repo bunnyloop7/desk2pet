@@ -16,6 +16,7 @@ pub struct MockBackend {
     pub last_output: Option<StepOutput>,
     pub last_frame: Option<PetVisualFrame>,
     pub capture_exclusion: Option<bool>,
+    pub hint: Option<crate::guide::Hint>,
     pub form: Option<crate::settings::SettingsForm>,
     pub invalidations: u32,
     pub settings_opened: u32,
@@ -35,6 +36,7 @@ impl MockBackend {
             last_output: None,
             last_frame: None,
             capture_exclusion: None,
+            hint: None,
             form: None,
             invalidations: 0,
             settings_opened: 0,
@@ -107,6 +109,10 @@ impl PlatformBackend for MockBackend {
 
     fn query_environment(&mut self) -> PlatformEnvironment {
         self.environment
+    }
+
+    fn show_hint(&mut self, hint: Option<crate::guide::Hint>) {
+        self.hint = hint;
     }
 
     fn invalidate_surface(&mut self) {

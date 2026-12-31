@@ -13,6 +13,7 @@ use crate::backend::{
     CursorSample, HotkeyId, MenuAction, PlatformBackend, PlatformEnvironment, PlatformEvent,
 };
 use crate::crash_guard::{CrashGuard, StartupDecision};
+use crate::guide::{Guide, Hint};
 use crate::i18n::{text, Message};
 use crate::instance::{InstanceCommand, InstanceServer};
 use crate::menu::{build_pet_context_menu, build_tray_menu, monitor_label, MenuItem};
@@ -138,6 +139,7 @@ pub struct DesktopHost<B: PlatformBackend> {
     notices: Vec<Notice>,
     summon_shortcut: Option<String>,
     hide_shortcut: Option<String>,
+    guide: Guide,
     settings_dirty: bool,
     suppress_onboarding: bool,
     suppress_settings_window: bool,
@@ -233,6 +235,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
             crash_guard,
             instance,
             notices: Vec::new(),
+            guide: Guide::default(),
             settings_dirty: false,
             suppress_onboarding,
             suppress_settings_window,
@@ -303,6 +306,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
     }
 
     pub fn set_onboarding_completed(&mut self, done: bool) {
+        self.guide = Guide::default();
         self.settings.onboarding_completed = done;
         self.persist();
     }
@@ -352,6 +356,17 @@ impl<B: PlatformBackend> DesktopHost<B> {
             remaining,
         );
         let locale = self.settings.locale;
+        if self.onboarding_pending() {
+            let index = items.len().saturating_sub(1);
+            items.insert(
+                index,
+                MenuItem::choice(
+                    text(locale, Message::OnboardingSkip),
+                    MenuAction::SkipGuide,
+                    false,
+                ),
+            );
+        }
         let locked = self.engine.click_through();
         let index = items
             .iter()
@@ -497,7 +512,33 @@ impl<B: PlatformBackend> DesktopHost<B> {
         let frame = output
             .visible
             .then(|| build_frame(&output, self.engine.config(), &self.appearance));
+        let mut hint = None;
+        if self.onboarding_pending() {
+            let visible = output.visible && !self.engine.click_through();
+            match self.guide.update(now, visible) {
+                Some((message, deadline)) if visible => {
+                    if let Some(display) = self
+                        .displays
+                        .iter()
+                        .find(|d| d.display_id == output.display_id)
+                    {
+                        hint = Some(Hint::at(
+                            message,
+                            self.settings.locale,
+                            output.position,
+                            self.settings.pet.size_px,
+                            display.work_area,
+                        ));
+                    }
+                    output.next_wake_ms =
+                        Some(output.next_wake_ms.unwrap_or(deadline).min(deadline));
+                }
+                None => self.set_onboarding_completed(true),
+                _ => {}
+            }
+        }
         self.backend.apply_frame(&output, frame.as_ref());
+        self.backend.show_hint(hint);
         if std::mem::take(&mut self.settings_dirty) && self.backend.settings_active() {
             let notice = self
                 .notices
@@ -509,6 +550,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
                     &self.settings,
                     self.tray_menu(clock),
                     self.shortcuts(),
+                    self.onboarding_pending(),
                     notice,
                 ));
         }
@@ -575,6 +617,12 @@ impl<B: PlatformBackend> DesktopHost<B> {
                 return self.hide(preset.duration_ms(), clock, gathered)
             }
             MenuAction::OpenSettings => return self.open_settings(),
+            MenuAction::SkipGuide => return self.set_onboarding_completed(true),
+            MenuAction::ReplayGuide => {
+                self.suppress_onboarding = false;
+                self.set_onboarding_completed(false);
+                return;
+            }
             MenuAction::Locale(locale) => return self.set_locale(locale),
             MenuAction::Quit => return self.quit = true,
             MenuAction::SetActivityRange(range) => self.settings.pet.activity_range = range,

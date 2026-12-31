@@ -22,6 +22,12 @@ pub(super) unsafe extern "C" fn changed(_: Id, _: Sel, sender: Id) {
     }
 }
 
+pub(super) unsafe extern "C" fn toggle_guide(_: Id, _: Sel, _: Id) {
+    if let Some(action) = native::guide_action() {
+        push(PlatformEvent::MenuAction(action));
+    }
+}
+
 unsafe fn label(view: Id, frame: CgRect, value: &str, heading: bool) {
     let Some(value) = string(value) else { return };
     let field = msg!(class(c"NSTextField"), c"labelWithString:", value.0 => CfRef; Id);
@@ -94,6 +100,12 @@ impl Preferences {
                 msg!(msg!(class(c"NSView"), c"alloc"; Id), c"initWithFrame:", frame => CgRect; Id);
             label(view, rect(26.0, 18.0, 406.0, 27.0), &form.title, true);
             label(view, rect(26.0, 47.0, 410.0, 22.0), &form.hint, false);
+            if let Some(title) = string(form.guide_label) {
+                let button = msg!(class(c"NSButton"), c"buttonWithTitle:target:action:", title.0 => CfRef, target => Id,
+                    sel_registerName(c"toggleGuide:".as_ptr()) => Sel; Id);
+                msg!(button, c"setFrame:", rect(259.0, 14.0, 181.0, 32.0) => CgRect; ());
+                msg!(view, c"addSubview:", button => Id; ());
+            }
             let mut responder = null_mut();
             for (i, row) in form.rows.iter().enumerate() {
                 let top = 78.0 + i as f64 * 37.0;

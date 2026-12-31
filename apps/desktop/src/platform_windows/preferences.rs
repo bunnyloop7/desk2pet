@@ -30,6 +30,11 @@ unsafe extern "system" fn proc(window: HWND, message: u32, w: WPARAM, l: LPARAM)
                 }
             }
         }
+        WM_COMMAND if w == 14 => {
+            if let Some(action) = native::guide_action() {
+                push(PlatformEvent::MenuAction(action));
+            }
+        }
         WM_COMMAND if w == 2 => {
             DestroyWindow(window);
         }
@@ -48,6 +53,23 @@ unsafe extern "system" fn proc(window: HWND, message: u32, w: WPARAM, l: LPARAM)
         _ => return DefWindowProcW(window, message, w, l),
     }
     0
+}
+
+pub(super) unsafe fn system_font(dpi: u32) -> HFONT {
+    let mut metrics: NONCLIENTMETRICSW = zeroed();
+    metrics.cbSize = size_of::<NONCLIENTMETRICSW>() as u32;
+    if SystemParametersInfoForDpi(
+        SPI_GETNONCLIENTMETRICS,
+        metrics.cbSize,
+        (&mut metrics as *mut NONCLIENTMETRICSW).cast(),
+        0,
+        dpi,
+    ) != 0
+    {
+        CreateFontIndirectW(&metrics.lfMessageFont)
+    } else {
+        null_mut()
+    }
 }
 
 unsafe fn create() -> HWND {
@@ -127,18 +149,7 @@ impl Preferences {
         let previous = self.font;
         if dpi != self.dpi {
             self.dpi = dpi;
-            let mut metrics: NONCLIENTMETRICSW = zeroed();
-            metrics.cbSize = size_of::<NONCLIENTMETRICSW>() as u32;
-            if SystemParametersInfoForDpi(
-                SPI_GETNONCLIENTMETRICS,
-                metrics.cbSize,
-                (&mut metrics as *mut NONCLIENTMETRICSW).cast(),
-                0,
-                dpi,
-            ) != 0
-            {
-                self.font = CreateFontIndirectW(&metrics.lfMessageFont);
-            }
+            self.font = system_font(dpi);
             let mut bounds = RECT {
                 left: 0,
                 top: 0,
@@ -191,7 +202,9 @@ impl Preferences {
             let child = control(id, "STATIC", 0, frame);
             SetWindowTextW(child, wide(text).as_ptr());
         };
-        label(10, [24, 20, 432, 22], &form.hint);
+        label(10, [24, 20, 270, 22], &form.hint);
+        let button = control(14, "BUTTON", WS_TABSTOP, [294, 12, 162, 30]);
+        SetWindowTextW(button, wide(form.guide_label).as_ptr());
         for (i, row) in form.rows.iter().enumerate() {
             let y = 54 + 38 * i as i32;
             label(20 + i, [24, y + 3, 174, 23], &row.label);
