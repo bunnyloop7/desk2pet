@@ -308,7 +308,7 @@ unsafe extern "system" fn window_proc(
             }
             return 1;
         }
-        WM_CLOSE => push(PlatformEvent::QuitRequested),
+        WM_CLOSE => return 0,
         WM_ENDSESSION => {
             if wparam != 0 {
                 push(PlatformEvent::QuitRequested);
@@ -723,6 +723,11 @@ impl Panel {
                 SWP_NOACTIVATE,
             );
         }
+    }
+
+    fn refresh(&mut self) {
+        self.rect = None;
+        self.shown = unsafe { IsWindowVisible(self.window) != 0 };
     }
 
     fn show(&mut self) {
@@ -1350,6 +1355,11 @@ impl PlatformBackend for WindowsBackend {
 
     fn invalidate_surface(&mut self) {
         self.gate.reset();
+        self.picture.refresh();
+        self.input.refresh();
+        if let Some(hint) = &mut self.hint {
+            hint.panel.refresh();
+        }
         self.surface = None;
     }
 

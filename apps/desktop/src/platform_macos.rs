@@ -978,6 +978,11 @@ impl Panel {
         }
     }
 
+    fn refresh(&mut self) {
+        self.frame = None;
+        self.shown = unsafe { msg!(self.window, c"isVisible"; bool) };
+    }
+
     fn show(&mut self) {
         if !std::mem::replace(&mut self.shown, true) {
             unsafe { msg!(self.window, c"orderFrontRegardless"; ()) }
@@ -1432,6 +1437,11 @@ impl PlatformBackend for MacBackend {
 
     fn invalidate_surface(&mut self) {
         self.gate.reset();
+        self.picture.refresh();
+        self.input.refresh();
+        if let Some(hint) = &mut self.hint {
+            hint.0.refresh();
+        }
     }
 
     fn open_settings_window(&mut self) {

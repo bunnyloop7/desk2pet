@@ -234,11 +234,16 @@ fn drive<S: NativeShell>(
             .as_ref()
             .and_then(|(tray, _)| menu_refresh_in(tray, now.unix_ms));
         let shell = host.backend();
+        let check_in = if host.settings().timed_hide_until_unix_ms.is_some() {
+            None
+        } else {
+            shell.next_check_in()
+        };
         let timeout = wait_timeout(
             mono_ms(started),
             tick.next_wake_ms,
             shell.cursor_poll_hz(),
-            shell.next_check_in().into_iter().chain(refresh).min(),
+            check_in.into_iter().chain(refresh).min(),
             remaining,
         );
         host.backend_mut().wait(timeout);

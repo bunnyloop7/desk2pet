@@ -463,8 +463,10 @@ impl<B: PlatformBackend> DesktopHost<B> {
             gathered.commands.push(PetCommand::HideFor(Some(0)));
         }
 
-        if gathered.resumed {
+        if gathered.resumed || gathered.displays_changed || gathered.summon {
             self.backend.invalidate_surface();
+        }
+        if gathered.resumed {
             self.pointer_held = false;
             self.last_cursor = None;
             self.deferred.clear();

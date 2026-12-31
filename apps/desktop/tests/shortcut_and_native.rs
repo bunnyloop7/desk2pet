@@ -200,6 +200,9 @@ type Synced = Arc<Mutex<Vec<(Vec<MenuItem>, Vec<MenuItem>)>>>;
 
 struct MenuShell {
     inner: MockBackend,
+    hide: bool,
+    rendered: u64,
+    hidden_checks: Arc<std::sync::atomic::AtomicUsize>,
     synced: Synced,
     wake: Sender<()>,
     woken: Receiver<()>,
@@ -239,6 +242,7 @@ impl PlatformBackend for MenuShell {
     }
 
     fn apply_frame(&mut self, output: &StepOutput, frame: Option<&PetVisualFrame>) {
+        self.rendered += u64::from(frame.is_some());
         self.inner.apply_frame(output, frame);
     }
 
@@ -255,9 +259,12 @@ impl PlatformBackend for MenuShell {
     fn sync_menus(&mut self, tray: &[MenuItem], pet_context: &[MenuItem]) {
         let mut synced = self.synced.lock().unwrap();
         if synced.is_empty() {
-            self.inner
-                .events
-                .push(PlatformEvent::MenuAction(MenuAction::Locale(Locale::En)));
+            let action = if self.hide {
+                MenuAction::TimedHide(pet_desktop::backend::HidePreset::UntilSummoned)
+            } else {
+                MenuAction::Locale(Locale::En)
+            };
+            self.inner.events.push(PlatformEvent::MenuAction(action));
         }
         synced.push((tray.to_vec(), pet_context.to_vec()));
     }
@@ -285,15 +292,24 @@ impl NativeShell for MenuShell {
     }
 
     fn cursor_poll_hz(&self) -> u16 {
-        20
+        if self.inner.last_frame.is_some() {
+            20
+        } else {
+            0
+        }
     }
 
     fn next_check_in(&self) -> Option<Duration> {
+        if self.inner.last_frame.is_none() {
+            self.hidden_checks
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return Some(Duration::from_millis(10));
+        }
         None
     }
 
     fn frames_rendered(&self) -> u64 {
-        u64::from(self.inner.last_frame.is_some())
+        self.rendered
     }
 
     fn settings_requests(&self) -> u64 {
@@ -318,6 +334,9 @@ fn the_loop_syncs_native_menus_only_when_they_change() {
             let (wake, woken) = channel();
             Ok(MenuShell {
                 inner: mock(PlatformConvention::MacOs),
+                hide: false,
+                rendered: 0,
+                hidden_checks: Arc::default(),
                 synced: shared,
                 wake,
                 woken,
@@ -332,4 +351,28 @@ fn the_loop_syncs_native_menus_only_when_they_change() {
     assert_eq!(synced[0].1[0].label, "이리 와");
     assert_eq!(synced[1].1[0].label, "Come here");
     assert_ne!(synced[0].0, synced[1].0);
+}
+
+#[test]
+fn a_user_hide_suspends_native_polling_until_an_event_arrives() {
+    let checks = Arc::<std::sync::atomic::AtomicUsize>::default();
+    let counter = Arc::clone(&checks);
+    let report = smoke(
+        move || {
+            let (wake, woken) = channel();
+            Ok(MenuShell {
+                inner: mock(PlatformConvention::Windows),
+                hide: true,
+                rendered: 0,
+                hidden_checks: counter,
+                synced: Synced::default(),
+                wake,
+                woken,
+            })
+        },
+        Duration::from_millis(600),
+    )
+    .unwrap();
+    assert!(report.wakes >= 3);
+    assert_eq!(checks.load(std::sync::atomic::Ordering::Relaxed), 0);
 }

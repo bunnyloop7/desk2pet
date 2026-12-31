@@ -1174,3 +1174,24 @@ fn a_new_hide_cancels_the_summon_queued_behind_a_fullscreen_window() {
     assert!(output(&rig).visible);
     assert_eq!(output(&rig).action, ActionKind::Stand);
 }
+
+#[test]
+fn summon_and_monitor_changes_recheck_cached_windows_once_per_batch() {
+    for platform in [MAC, WINDOWS] {
+        let dir = TempDir::new("recover-panels");
+        let mut rig = Rig::start(&dir, mock(platform));
+        rig.tick(16);
+        rig.send(PlatformEvent::Hotkey(HotkeyId::Summon));
+        assert_eq!(rig.host.backend().invalidations, 1);
+        rig.send(PlatformEvent::DisplaysChanged);
+        assert_eq!(rig.host.backend().invalidations, 2);
+        rig.host.backend_mut().events = vec![
+            PlatformEvent::SleepResumed,
+            PlatformEvent::DisplaysChanged,
+            PlatformEvent::MenuAction(MenuAction::SummonPet),
+        ];
+        rig.tick(16);
+        rig.run(2100);
+        assert_eq!(rig.host.backend().invalidations, 3);
+    }
+}
