@@ -50,13 +50,18 @@ pub fn raster_side(size_px: f32, scale: f32) -> u32 {
 }
 
 pub fn premultiply(rgba: &[u8], blue_first: bool) -> Vec<u8> {
-    let mut out = Vec::with_capacity(rgba.len());
-    for &[r, g, b, a] in rgba.as_chunks::<4>().0 {
+    convert_pixels(rgba.to_vec(), blue_first)
+}
+
+pub(crate) fn convert_pixels(mut rgba: Vec<u8>, blue_first: bool) -> Vec<u8> {
+    rgba.truncate(rgba.len() / 4 * 4);
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        let [r, g, b, a] = *pixel;
         let scaled = |channel: u8| ((u16::from(channel) * u16::from(a) + 127) / 255) as u8;
         let (first, last) = if blue_first { (b, r) } else { (r, b) };
-        out.extend_from_slice(&[scaled(first), scaled(g), scaled(last), a]);
+        *pixel = [scaled(first), scaled(g), scaled(last), a];
     }
-    out
+    rgba
 }
 
 pub fn logical_to_physical(point: Point, physical: &[PhysicalDisplay], logical: &[Rect]) -> Point {

@@ -17,7 +17,7 @@ use crate::backend::{
 };
 use crate::menu::MenuItem;
 use crate::menu_dispatch::{build_menu, MenuCommands, MenuSink};
-use crate::native::{hit_rect, picture_rect, premultiply, raster_side, NativeShell, RenderGate};
+use crate::native::{convert_pixels, hit_rect, picture_rect, raster_side, NativeShell, RenderGate};
 use crate::shortcut::parse_shortcut;
 
 type CfRef = *const c_void;
@@ -1045,7 +1045,7 @@ impl FullscreenWatch {
 
 unsafe fn image(frame: &PetVisualFrame, side: u32) -> Option<Owned> {
     let buffer = rasterize_frame(frame, side, side);
-    let bytes = premultiply(&buffer.data, false);
+    let bytes = convert_pixels(buffer.data, false);
     let data = Owned::new(CFDataCreate(null(), bytes.as_ptr(), bytes.len() as isize))?;
     let provider = Owned::new(CGDataProviderCreateWithCFData(data.0))?;
     let space = Owned::new(CGColorSpaceCreateDeviceRGB())?;

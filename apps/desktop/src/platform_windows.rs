@@ -73,7 +73,8 @@ use crate::backend::{
 use crate::menu::MenuItem;
 use crate::menu_dispatch::{build_menu, MenuCommands, MenuSink};
 use crate::native::{
-    hit_rect, logical_to_physical, picture_rect, premultiply, raster_side, NativeShell, RenderGate,
+    convert_pixels, hit_rect, logical_to_physical, picture_rect, raster_side, NativeShell,
+    RenderGate,
 };
 use crate::shortcut::parse_shortcut;
 
@@ -935,7 +936,7 @@ impl Surface {
 
     fn present(&mut self, window: HWND, frame: &PetVisualFrame) -> bool {
         let buffer = rasterize_frame(frame, self.side, self.side);
-        let bytes = premultiply(&buffer.data, true);
+        let bytes = convert_pixels(buffer.data, true);
         let size = SIZE {
             cx: self.side as i32,
             cy: self.side as i32,

@@ -110,6 +110,15 @@ fn pixels_are_premultiplied_in_either_channel_order() {
     let pixel = [255, 128, 0, 128];
     assert_eq!(premultiply(&pixel, false), [128, 64, 0, 128]);
     assert_eq!(premultiply(&pixel, true), [0, 64, 128, 128]);
+    let pixels = [1, 10, 30, 0, 1, 10, 30, 255, 1, 10, 30, 127, 99];
+    assert_eq!(
+        premultiply(&pixels, false),
+        [0, 0, 0, 0, 1, 10, 30, 255, 0, 5, 15, 127]
+    );
+    assert_eq!(
+        premultiply(&pixels, true),
+        [0, 0, 0, 0, 30, 10, 1, 255, 15, 5, 0, 127]
+    );
 }
 
 #[test]
