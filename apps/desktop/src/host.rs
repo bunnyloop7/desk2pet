@@ -843,7 +843,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
                 });
             }
             ShellRequest::StopFullscreenPoll => self.fullscreen_poll = None,
-            ShellRequest::ClearStuckHold => {}
+            ShellRequest::ClearStuckHold => self.pointer_held = false,
         }
     }
 

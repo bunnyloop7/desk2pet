@@ -1134,3 +1134,43 @@ fn resting_pose_survives_cursor_polls_but_not_resize_or_hiding() {
     rig.menu(MenuAction::SummonPet);
     assert!(rig.host.backend().last_frame.is_some());
 }
+
+#[test]
+fn wake_defers_a_summon_until_monitors_settle_and_blocks_stale_presses() {
+    for platform in [MAC, WINDOWS] {
+        let dir = TempDir::new("wake-call");
+        let mut rig = Rig::start(&dir, mock(platform));
+        let grab = settle(&mut rig);
+        rig.send(PlatformEvent::SleepResumed);
+        rig.send(PlatformEvent::Hotkey(HotkeyId::Summon));
+        assert!(!output(&rig).input_window_enabled);
+        press(&mut rig, grab);
+        drag(&mut rig, Point::new(grab.x, grab.y - 150.));
+        assert!(output(&rig).hold.is_none());
+        rig.host.backend_mut().cursor.primary_down = false;
+        rig.host.backend_mut().cursor.pos = Point::new(220., 420.);
+        rig.run(1700);
+        assert_eq!(output(&rig).action, ActionKind::Stand);
+        rig.run(350);
+        assert_eq!(output(&rig).action, ActionKind::Run);
+        rig.run(2100);
+        assert_eq!(output(&rig).position.y, 540.);
+    }
+}
+
+#[test]
+fn a_new_hide_cancels_the_summon_queued_behind_a_fullscreen_window() {
+    let dir = TempDir::new("cancel-call");
+    let mut rig = Rig::start(&dir, mock(MAC));
+    rig.send(PlatformEvent::Fullscreen(FullscreenSignal::Native(true)));
+    rig.send(PlatformEvent::Hotkey(HotkeyId::Summon));
+    rig.menu(MenuAction::TimedHide(HidePreset::Minutes30));
+    assert!(
+        !rig.send(PlatformEvent::Fullscreen(FullscreenSignal::Native(false)))
+            .visible
+    );
+    rig.unix_ms += 31 * MINUTE_MS;
+    rig.tick(16);
+    assert!(output(&rig).visible);
+    assert_eq!(output(&rig).action, ActionKind::Stand);
+}

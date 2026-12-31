@@ -636,22 +636,26 @@ impl PetEngine {
         if input.resumed_from_sleep {
             self.begin_settle();
         }
-        let settling = self.apply_settle();
-        if self.hold.is_none() && !settling {
+        if self.apply_settle() {
+            return self.output(
+                input,
+                GuardDecision::default(),
+                OverlayMicroMotion::default(),
+            );
+        }
+        if self.hold.is_none() {
             self.advance(input, dt_ms);
         }
         let guard = self.apply_pointer(input, topology_changed);
         self.apply_hold(input);
-        if !settling {
-            self.apply_commands(input);
-            if input.summon {
-                self.summon();
-            }
-            self.apply_windows(input);
-            self.apply_lure(input, dt_ms);
-            self.apply_typing(input);
+        self.apply_commands(input);
+        if std::mem::take(&mut self.summon_pending) {
+            self.summon();
         }
-        let overlay = self.apply_micro(settling);
+        self.apply_windows(input);
+        self.apply_lure(input, dt_ms);
+        self.apply_typing(input);
+        let overlay = self.apply_micro();
         self.output(input, guard, overlay)
     }
 
@@ -988,11 +992,15 @@ impl PetEngine {
         }
         for command in &input.commands {
             if let PetCommand::HideFor(duration) = command {
+                if *duration != Some(0) {
+                    self.summon_pending = false;
+                }
                 let until = duration.map(|ms| self.now_ms.saturating_add(ms));
                 actions.extend(self.fullscreen.start_timed_hide(until));
             }
         }
         if input.hide {
+            self.summon_pending = false;
             actions.extend(self.fullscreen.start_timed_hide(None));
         }
         if input.summon {
@@ -1015,9 +1023,7 @@ impl PetEngine {
             }
         }
         let hidden = self.fullscreen.is_hidden();
-        if hidden && input.summon {
-            self.summon_pending = true;
-        }
+        self.summon_pending |= input.summon;
         if hidden && !self.hidden {
             if self.hold.take().is_some() {
                 self.requests.push(ShellRequest::ClearStuckHold);
@@ -1034,9 +1040,6 @@ impl PetEngine {
         if shown_again {
             self.position = self.clamp(self.position);
             self.force(vec![Self::stand(1_000)]);
-            if std::mem::take(&mut self.summon_pending) && !input.summon {
-                self.summon();
-            }
         }
     }
 
@@ -2108,8 +2111,8 @@ impl PetEngine {
         }
     }
 
-    fn apply_micro(&mut self, settling: bool) -> OverlayMicroMotion {
-        if settling || !self.action.is_rest() || self.motion.is_some() || self.hold.is_some() {
+    fn apply_micro(&mut self) -> OverlayMicroMotion {
+        if !self.action.is_rest() || self.motion.is_some() || self.hold.is_some() {
             self.stop_micro();
             return OverlayMicroMotion::default();
         }
