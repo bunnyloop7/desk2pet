@@ -86,6 +86,8 @@ messages! {
     OnboardingLaunchAtLogin => ("컴퓨터를 켤 때 함께 시작할까요?", "Start when your computer starts?"),
     SettingsHint => ("변경한 설정은 바로 적용됩니다.", "Changes take effect immediately."),
     Disconnected => ("연결이 끊긴 모니터", "Disconnected display"),
+    ClickThrough => ("항상 클릭 통과", "Always click through"),
+    SessionOnly => ("이번 실행 중 켜기", "On until quit"),
     ShiftTouch => ("Shift로 바로 만지기", "Touch with Shift"),
     ReduceMotion => ("동작 줄이기", "Reduce motion"),
     NoExclusions => ("없음", "None"),

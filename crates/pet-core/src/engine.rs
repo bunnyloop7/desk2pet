@@ -373,6 +373,7 @@ pub struct PetEngine {
     hold: Option<HoldSession>,
     press: Option<Press>,
     external_press: bool,
+    click_through: bool,
     guard: InteractionGuard,
     fullscreen: FullscreenGuard,
     hidden: bool,
@@ -427,6 +428,7 @@ impl PetEngine {
             hold: None,
             press: None,
             external_press: false,
+            click_through: false,
             guard: InteractionGuard::default(),
             fullscreen: FullscreenGuard::new(),
             hidden: false,
@@ -476,6 +478,24 @@ impl PetEngine {
 
     pub fn held_zone(&self) -> Option<GrabZone> {
         self.hold.as_ref().map(|hold| hold.physics.zone())
+    }
+
+    pub fn click_through(&self) -> bool {
+        self.click_through
+    }
+
+    pub fn set_click_through(&mut self, enabled: bool) {
+        self.click_through = enabled;
+        if enabled {
+            self.press = None;
+            self.external_press = false;
+            self.release(true);
+            self.guard.evaluate(GuardFrame {
+                now_ms: self.now_ms,
+                hidden: true,
+                ..Default::default()
+            });
+        }
     }
 
     pub fn set_config(&mut self, config: PetConfig) {
@@ -1321,6 +1341,9 @@ impl PetEngine {
     }
 
     fn apply_pointer(&mut self, input: &PetInput, topology_changed: bool) -> GuardDecision {
+        if self.click_through {
+            return GuardDecision::default();
+        }
         let bounds = self.bounds();
         let over = bounds.contains(input.cursor);
         let frame = GuardFrame {

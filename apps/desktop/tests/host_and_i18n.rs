@@ -666,6 +666,12 @@ fn reaches_the_host(platform: PlatformConvention, action: MenuAction) {
             assert!(stored.exclude_from_capture);
             assert_eq!(rig.host.backend().capture_exclusion, Some(true));
         }
+        MenuAction::SetClickThrough(enabled) => assert!(rig
+            .host
+            .tray_menu(rig.clock())
+            .iter()
+            .any(|item| item.checked == enabled
+                && item.action == Some(MenuAction::SetClickThrough(!enabled)))),
         MenuAction::AllowApp(app) => assert!(!stored.pet.excluded_apps.contains(&app)),
         MenuAction::SetModifier(value) => assert_eq!(stored.pet.modifier_override_enabled, value),
         MenuAction::SetReducedMotion(value) => assert_eq!(stored.pet.reduced_motion, value),
@@ -930,4 +936,57 @@ fn settings_follow_the_tray_and_restore_individual_exclusions() {
         assert!(settings.pet.reduced_motion);
         assert_eq!(rig.host.engine_config(), &settings.pet);
     }
+}
+
+#[test]
+fn click_through_keeps_the_pet_visible_without_accepting_pointer_input() {
+    for platform in [MAC, WINDOWS] {
+        let dir = TempDir::new("passthrough");
+        let mut rig = Rig::start(&dir, mock(platform));
+        let at = settle(&mut rig);
+        rig.menu(MenuAction::OpenSettings);
+        rig.menu(MenuAction::SetClickThrough(true));
+        assert!(rig
+            .host
+            .tray_menu(rig.clock())
+            .iter()
+            .any(|item| item.checked && item.action == Some(MenuAction::SetClickThrough(false))));
+        let form = rig.host.backend().form.as_ref().unwrap();
+        assert!(
+            form.rows
+                .iter()
+                .any(|row| row.choices[row.selected].action
+                    == Some(MenuAction::SetClickThrough(true)))
+        );
+        for i in 0..100 {
+            rig.host.backend_mut().cursor.shift_down = i >= 50;
+            rig.tick(16);
+            assert!(output(&rig).visible);
+            assert!(!output(&rig).input_window_enabled);
+            assert_eq!(output(&rig).cursor_shape, pet_core::CursorShape::Default);
+        }
+        press(&mut rig, at);
+        drag(&mut rig, Point::new(at.x - 70.0, at.y));
+        assert!(output(&rig).hold.is_none());
+        let_go(&mut rig, at);
+        rig.menu(MenuAction::SetClickThrough(false));
+        assert!(!output(&rig).input_window_enabled);
+        settle(&mut rig);
+        rig.menu(MenuAction::SetClickThrough(true));
+        rig.host.shutdown().unwrap();
+        let mut again = Rig::start(&dir, mock(platform));
+        settle(&mut again);
+    }
+}
+
+#[test]
+fn locking_mid_drag_releases_without_a_throw() {
+    let dir = TempDir::new("lock-held");
+    let mut rig = Rig::start(&dir, mock(MAC));
+    let at = pick_up(&mut rig);
+    drag(&mut rig, Point::new(at.x - 140.0, at.y));
+    rig.menu(MenuAction::SetClickThrough(true));
+    assert!(!output(&rig).input_window_enabled);
+    assert!(output(&rig).hold.is_none());
+    assert_ne!(output(&rig).action, ActionKind::Fly);
 }

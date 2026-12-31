@@ -2,7 +2,7 @@ use super::*;
 use crate::settings::{native, SettingsForm};
 
 const WIDTH: f64 = 460.0;
-const HEIGHT: f64 = 456.0;
+const HEIGHT: f64 = 494.0;
 
 fn rect(x: f64, top: f64, width: f64, height: f64) -> CgRect {
     CgRect {
@@ -119,8 +119,8 @@ impl Preferences {
                 }
                 msg!(popup, c"release"; ());
             }
-            label(view, rect(26.0, 382.0, 410.0, 22.0), &form.shortcuts, false);
-            label(view, rect(26.0, 408.0, 410.0, 42.0), &form.notice, false);
+            label(view, rect(26.0, 420.0, 410.0, 22.0), &form.shortcuts, false);
+            label(view, rect(26.0, 446.0, 410.0, 42.0), &form.notice, false);
             msg!(window, c"setContentView:", view => Id; ());
             msg!(view, c"release"; ());
             msg!(window, c"recalculateKeyViewLoop"; ());

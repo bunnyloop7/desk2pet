@@ -76,6 +76,7 @@ pub enum MenuAction {
     Locale(Locale),
     ExcludeApp(String),
     AllowApp(String),
+    SetClickThrough(bool),
     SetModifier(bool),
     SetReducedMotion(bool),
     OpenSettings,

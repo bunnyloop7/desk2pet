@@ -352,6 +352,19 @@ impl<B: PlatformBackend> DesktopHost<B> {
             remaining,
         );
         let locale = self.settings.locale;
+        let locked = self.engine.click_through();
+        let index = items
+            .iter()
+            .position(|item| item.action == Some(MenuAction::Sleep))
+            .unwrap_or(items.len());
+        items.insert(
+            index,
+            MenuItem::choice(
+                text(locale, Message::ClickThrough),
+                MenuAction::SetClickThrough(!locked),
+                locked,
+            ),
+        );
         if let Some((status, at)) = items
             .first_mut()
             .and_then(|item| item.return_at_unix_ms.map(|at| (item, at)))
@@ -407,6 +420,9 @@ impl<B: PlatformBackend> DesktopHost<B> {
                     | PlatformEvent::PointerUp(_)
                     | PlatformEvent::InputLost
             );
+            if pointer && self.engine.click_through() {
+                continue;
+            }
             if pointer && gathered.button.is_some() {
                 self.deferred.push(event);
             } else {
@@ -569,6 +585,15 @@ impl<B: PlatformBackend> DesktopHost<B> {
                 self.settings.exclude_from_capture = !self.settings.exclude_from_capture;
                 self.backend
                     .set_capture_exclusion(self.settings.exclude_from_capture);
+            }
+            MenuAction::SetClickThrough(enabled) => {
+                self.engine.set_click_through(enabled);
+                self.settings_dirty = true;
+                if enabled {
+                    self.pointer_held = false;
+                    self.deferred.clear();
+                }
+                return;
             }
             MenuAction::AllowApp(app) => {
                 self.settings.pet.excluded_apps.retain(|item| item != &app)

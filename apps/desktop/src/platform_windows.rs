@@ -1182,6 +1182,11 @@ impl PlatformBackend for WindowsBackend {
 
     fn apply_frame(&mut self, output: &StepOutput, frame: Option<&PetVisualFrame>) {
         self.poll_hz = output.cursor_poll_hz;
+        if !output.input_window_enabled && take_capture() {
+            unsafe {
+                ReleaseCapture();
+            }
+        }
         let Some(frame) = frame.filter(|_| output.visible) else {
             self.input.hide();
             self.picture.hide();

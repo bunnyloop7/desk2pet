@@ -143,7 +143,7 @@ impl Preferences {
                 left: 0,
                 top: 0,
                 right: px(480),
-                bottom: px(452),
+                bottom: px(490),
             };
             AdjustWindowRectExForDpi(&mut bounds, STYLE, 0, 0, dpi);
             SetWindowPos(
@@ -208,8 +208,8 @@ impl Preferences {
             SendMessageW(combo, CB_SETCURSEL, row.selected, 0);
             EnableWindow(combo, i32::from(row.choices.len() > 1));
         }
-        label(11, [24, 369, 432, 30], &form.shortcuts);
-        label(12, [24, 400, 432, 46], &form.notice);
+        label(11, [24, 407, 432, 30], &form.shortcuts);
+        label(12, [24, 438, 432, 46], &form.notice);
         if !previous.is_null() && previous != self.font {
             DeleteObject(previous);
         }

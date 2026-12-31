@@ -59,6 +59,9 @@ impl SettingsForm {
     ) -> Self {
         let label = |key| text(settings.locale, key);
         let mut rows = Vec::new();
+        let locked = tray.iter().any(|item| {
+            matches!(item.action, Some(MenuAction::SetClickThrough(_))) && item.checked
+        });
         for group in tray {
             let Some(first) = group.children.first().and_then(|item| item.action.as_ref()) else {
                 continue;
@@ -90,6 +93,22 @@ impl SettingsForm {
             settings.pet.reduced_motion,
             MenuAction::SetReducedMotion,
         );
+        rows.push(Row::new(
+            label(Message::ClickThrough),
+            vec![
+                MenuItem::choice(
+                    label(Message::Off),
+                    MenuAction::SetClickThrough(false),
+                    !locked,
+                ),
+                MenuItem::choice(
+                    label(Message::SessionOnly),
+                    MenuAction::SetClickThrough(true),
+                    locked,
+                ),
+            ],
+            "",
+        ));
         let excluded = &settings.pet.excluded_apps;
         let prompt = if excluded.is_empty() {
             Message::NoExclusions
