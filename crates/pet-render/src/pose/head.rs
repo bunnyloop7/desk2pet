@@ -3,9 +3,14 @@ use super::*;
 impl Painter<'_> {
     pub(super) fn head(&mut self, rig: &Rig) {
         let turn = rig.yaw.clamp(-1.0, 1.0);
+        let (width, height) = match self.design {
+            PetLook::Ginger => (1.092, 0.969),
+            PetLook::Calico => (0.956, 1.016),
+            _ => (1.0, 1.0),
+        };
         let scale = (
-            rig.head_scale * self.look.body.head_rx / 0.247 * (1.0 - 0.075 * turn.abs()),
-            rig.head_scale * self.look.body.head_ry / 0.196,
+            width * rig.head_scale * self.look.body.head_rx / 0.247 * (1.0 - 0.075 * turn.abs()),
+            height * rig.head_scale * self.look.body.head_ry / 0.196,
         );
         if self.design.species() == PetSpecies::Cat {
             self.cat_head(rig, scale, turn);
@@ -20,31 +25,43 @@ impl Painter<'_> {
         let e = self.look.ears;
         let ear = |side: f32, twitch: f32| {
             let far = (side * turn).max(0.0);
-            let tilt = side * 0.71 * rig.ear_flat + twitch * 0.53;
+            let (height, lean) = match self.design {
+                PetLook::Ginger if side < 0.0 => (0.81, -0.16),
+                PetLook::Ginger => (0.86, 0.089),
+                PetLook::Calico if side < 0.0 => (0.99, 0.08),
+                PetLook::Calico => (0.90, 0.226),
+                _ => (1.0, 0.0),
+            };
+            let tilt = lean + side * 0.71 * rig.ear_flat + twitch * 0.53;
             let (dx, dy) = rotate(
                 side * 0.029,
-                -e.height * (1.0 - 0.25 * rig.ear_flat - 0.31 * far * far),
+                -height * e.height * (1.0 - 0.25 * rig.ear_flat - 0.31 * far * far),
                 tilt,
             );
             let x = side * (e.offset_x + 0.007) + dx - 0.046 * turn - side * 0.099 * far * far;
             let y = -e.offset_y + dy;
             let inner = side * (0.159 - e.half_width) - turn * 0.068;
-            let outer = side * (0.209 - 0.039 * far);
-            // The broad base and the tip are part of the cheek contour, including in profile.
+            let outer = side * 0.217 - 0.012 * turn;
+            let outer_y = -0.152;
+            let middle = inner + (x - inner) * 0.346;
+            let middle_y = -0.207 + 0.057 * rig.ear_flat + 0.027 * far;
+            // Cut the tip along its two tangents, keeping the cheek continuous as the ear folds.
+            let peak = y - 0.045;
+            let round = 0.48;
             let top = [
                 [
-                    outer - side * 0.002 - 0.023 * turn,
-                    -0.153,
-                    x + side * 0.032,
-                    y + 0.054,
+                    outer,
+                    outer_y,
+                    x + (outer - x) * round,
+                    peak + (outer_y - peak) * round,
                 ],
-                [x + side * 0.009, y - 0.029, x - side * 0.025, y + 0.014],
                 [
-                    (inner + x) * 0.5,
-                    -0.226 + 0.065 * rig.ear_flat + 0.029 * far,
-                    inner,
-                    -0.172,
+                    x,
+                    peak,
+                    x + (middle - x) * round,
+                    peak + (middle_y - peak) * round,
                 ],
+                [middle, middle_y, inner, -0.172],
             ];
             (top, (x, y), tilt)
         };
@@ -52,14 +69,14 @@ impl Painter<'_> {
         let (right, r, ra) = ear(1.0, rig.ear_right);
         let cheek = 0.025 * turn;
         let contour = [
-            [-0.225, -0.004, -0.218, -0.065],
+            [-0.225, -0.004, -0.218 - 0.009 * turn, -0.065],
             left[0],
             left[1],
             left[2],
             [-0.072 * turn, -0.127, right[2][2], right[2][3]],
             [right[2][0], right[2][1], right[1][2], right[1][3]],
             [right[1][0], right[1][1], right[0][2], right[0][3]],
-            [right[0][0], right[0][1], 0.218, -0.065],
+            [right[0][0], right[0][1], 0.218 - 0.009 * turn, -0.065],
             [0.225, -0.004, 0.238 + cheek * 0.23, 0.044],
             [0.248 + cheek * 0.28, 0.102, 0.189, 0.133],
             [0.148, 0.159, 0.098 + cheek, 0.171],
@@ -71,13 +88,13 @@ impl Painter<'_> {
             vec![self.curve((-0.238 + cheek * 0.23, 0.044), &contour, Self::flat(c.body))];
         if self.design == PetLook::Calico {
             shapes.push(self.curve(
-                (-0.218, -0.065),
+                (-0.218 - 0.009 * turn, -0.065),
                 &[
                     left[0],
                     left[1],
                     left[2],
-                    [-0.075, 0.104, -0.211, 0.044],
-                    [-0.231, 0.015, -0.218, -0.065],
+                    [-0.079, 0.094, -0.211, 0.035],
+                    [-0.231, 0.015, -0.218 - 0.009 * turn, -0.065],
                 ],
                 Self::flat(c.outline),
             ));
@@ -304,13 +321,24 @@ impl Painter<'_> {
                         ],
                         Self::flat(c.paw_pad.mix(c.eyes, 0.36)),
                     );
-                    let tilt = if side < 0.0 { 0.24 } else { 0.033 };
+                    let dutch = self.design == Dutch;
+                    let tilt = if dutch {
+                        if side < 0.0 {
+                            0.49
+                        } else {
+                            -0.098
+                        }
+                    } else if side < 0.0 {
+                        0.24
+                    } else {
+                        0.033
+                    };
                     (
                         0.088,
                         -0.145,
                         tilt + 0.72 * ear_turn + fold + turn * 0.15,
-                        0.94,
-                        1.0,
+                        if dutch { 1.08 } else { 0.94 },
+                        if dutch { 0.82 } else { 1.0 },
                         vec![ear, center],
                         true,
                     )
@@ -424,7 +452,7 @@ impl Painter<'_> {
         for side in [-1.0, 1.0] {
             let far = (side * turn).max(0.0);
             let foreshorten = 1.0 - 0.595 * far * far;
-            let x = side * 0.099 * (1.0 - 0.405 * turn * turn);
+            let x = side * 0.099 * (1.0 - 0.315 * turn * turn);
             let y = if species == PetSpecies::Dog {
                 0.016
             } else {

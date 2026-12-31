@@ -555,6 +555,7 @@ fn presets_stay_distinct_in_silhouette_and_visible_in_every_action() {
     use pet_render::{build_frame_with_look, PetLook};
     let profile = CatAppearance::default();
     let mut looks = Vec::new();
+    let mut silhouettes: Vec<(PetLook, ActionKind, Vec<bool>)> = Vec::new();
     for design in PetLook::ALL {
         let config = PetConfig {
             species: design.species(),
@@ -572,6 +573,42 @@ fn presets_stay_distinct_in_silhouette_and_visible_in_every_action() {
             assert_sound(&built);
             let image = rasterize_frame(&built, 96, 96);
             assert!(coverage(&image) > 0.05, "{design:?} {kind:?}");
+            if matches!(kind, ActionKind::Stand | ActionKind::Sit) {
+                let mask: Vec<_> = image
+                    .data
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|p| p[3] > 168)
+                    .collect();
+                for (other, pose, prev) in &silhouettes {
+                    if *pose != kind {
+                        continue;
+                    }
+                    let intersection = mask.iter().zip(prev).filter(|(a, b)| **a && **b).count();
+                    let union = mask.iter().zip(prev).filter(|(a, b)| **a || **b).count();
+                    assert!(
+                        intersection * 100 < union * 95,
+                        "{other:?} and {design:?} share {intersection}/{union} pixels in {kind:?}"
+                    );
+                }
+                silhouettes.push((design, kind, mask));
+            }
+            if kind == ActionKind::Sleep {
+                // Ignore the translucent ground shadow when checking for a floating pose.
+                let bottom = image
+                    .data
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .rposition(|p| p[3] > 168)
+                    .unwrap()
+                    / 96;
+                assert!(
+                    bottom >= 93,
+                    "{design:?} sleeps above the floor at {bottom}"
+                );
+            }
             if kind == ActionKind::Stand {
                 for (other, prev) in &looks {
                     assert_ne!(&image.data, prev, "{other:?} {design:?}");
@@ -681,4 +718,33 @@ fn foot_contacts_match_each_species_stride_on_both_sides() {
         }
     }
     println!("max planted paw drift over all presets: {worst:.5}px");
+}
+
+#[test]
+fn the_tail_dips_behind_the_shoulders_during_a_head_on_turn() {
+    use pet_render::{build_frame_with_look, PetLook};
+    for look in [PetLook::Ink, PetLook::Ginger, PetLook::Calico] {
+        for action in [ActionKind::Walk, ActionKind::Run, ActionKind::Stand] {
+            for phase in [0.0, 0.25, 0.5, 0.75] {
+                let mut out = step(action, phase);
+                out.overlay.tracking.turn = Some(pet_core::Turn {
+                    head: 0.64,
+                    body: 0.35,
+                    tail: 0.0,
+                });
+                let frame = build_frame_with_look(
+                    &out,
+                    &PetConfig::default(),
+                    &CatAppearance::default(),
+                    Some(look),
+                );
+                let forehead = part(&frame, PartKind::Head).y - frame.size_px * 0.105;
+                let tail = part(&frame, PartKind::TailTip).y;
+                assert!(
+                    tail > forehead,
+                    "{look:?} {action:?} {phase}: {tail} <= {forehead}"
+                );
+            }
+        }
+    }
 }

@@ -70,7 +70,10 @@ impl Painter<'_> {
                 self.line(c.outline.fade(0.40), b.outline_width * 0.66),
             ));
         }
-        if pads > 0.0 {
+        if pads > 0.0 && self.design.species() == PetSpecies::Rabbit {
+            let fur = Self::flat(c.body.mix(Color::rgb(0xfff6e5), 0.71).fade(pads));
+            shapes.push(self.ellipse(0.0, length, r * 0.48, r * 0.60, fur));
+        } else if pads > 0.0 {
             let toe = Self::flat(c.paw_pad.fade(pads));
             shapes.push(self.ellipse(0.0, length + r * 0.23, r * 0.43, r * 0.29, toe));
             for x in [-0.48f32, 0.0, 0.48] {
@@ -184,6 +187,13 @@ impl Painter<'_> {
                 }
                 return;
             }
+            PetLook::Ginger => {
+                t.segment_length *= 0.989;
+                t.radius *= 1.21;
+            }
+            PetLook::Calico => {
+                t.radius *= 0.82;
+            }
             PetLook::Beagle => {
                 t.segment_length = 0.117;
                 t.radius = 0.043;
@@ -205,9 +215,12 @@ impl Painter<'_> {
         let inner = radius * 0.51;
         let start = (rig.tail_x, rig.tail_y);
         let swing = -rig.swing * SWING_GAIN;
+        // A raised tail passes behind the back instead of peeking between the ears.
+        let dip = 0.62 * (1.0 - self.tail_projection.powi(2)).clamp(0.0, 1.0).powi(2);
         let extend = |(x, y): (f32, f32), angle: f32| {
             let (dx, dy) = rotate(t.segment_length, 0.0, angle);
             let dx = dx * self.tail_projection;
+            let dy = dy - dy.min(0.0) * dip;
             let (sx, sy) = rotate(x + dx - rig.pivot_x, y + dy - rig.pivot_y, swing);
             let clip = |v: f32| v.clamp(margin, 1.0 - margin);
             let (x, y) = rotate(

@@ -32,11 +32,39 @@ impl Posing<'_> {
                     r.head_scale *= 0.93;
                     r.head_y += 0.017;
                 }
+                if action == Sleep {
+                    r.ear_flat += 0.18;
+                    r.front_far_px -= 0.067;
+                }
                 if matches!(action, Stand | Walk) {
                     let u = phase * TAU;
                     r.tail_0 -= 0.170;
                     r.tail_1 += 0.082;
                     r.tail_2 += 0.12 - 0.21 * (u - 1.2).cos();
+                }
+                let upright = matches!(action, Stand | Walk | Run | Stalk | Sit | LookAt | PawTap);
+                match self.design {
+                    PetLook::Ginger if upright => {
+                        r.torso_sx *= 1.09;
+                        r.torso_y += if action.is_stride_locked() || action == Stand {
+                            0.011
+                        } else {
+                            -0.004
+                        };
+                        r.head_y += 0.036;
+                        r.head_rot += 0.043;
+                        r.tail_1 -= 0.12;
+                        r.tail_2 += 0.55;
+                    }
+                    PetLook::Calico if upright => {
+                        r.torso_sx *= 0.938;
+                        r.head_y -= 0.019;
+                        r.head_rot -= 0.087;
+                        r.tail_0 -= 0.222;
+                        r.tail_1 -= 0.207;
+                        r.tail_2 -= 0.51;
+                    }
+                    _ => {}
                 }
             }
         }
@@ -104,7 +132,7 @@ impl Posing<'_> {
             r.tail_2 += 0.64 * wag;
         }
         if matches!(action, Sleep | Loaf) {
-            r.head_y -= 0.042;
+            r.head_y -= if action == Sleep { 0.017 } else { 0.042 };
             r.head_rot *= 0.54;
         }
         if matches!(
@@ -162,6 +190,10 @@ impl Posing<'_> {
         } else {
             0.936
         };
+        if self.design == PetLook::Dutch {
+            r.torso_sx *= 0.949;
+            r.head_rot -= 0.073;
+        }
         r.head_y += 0.031;
         r.gape = 0.0;
         if action.is_stride_locked() || matches!(action, Stand | Land | Startle) {
@@ -226,7 +258,7 @@ impl Posing<'_> {
             r.front_near_px += 0.025 * r.fore_pad;
         }
         if matches!(action, Loaf | Sleep) {
-            r.head_y -= 0.058;
+            r.head_y -= if action == Sleep { 0.028 } else { 0.058 };
             r.ear_flat += 0.61;
             r.tail_x -= 0.014;
         }

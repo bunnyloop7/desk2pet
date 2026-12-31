@@ -417,15 +417,15 @@ impl Posing<'_> {
             }
             Sleep => {
                 let breath = 0.035 * wave;
-                r.torso(0.413, 0.722, FRAC_PI_2, 1.18 + breath, 1.39);
+                let lift = self.look.body.torso_rx * breath;
+                r.torso(0.411, 0.748 - lift, FRAC_PI_2, 1.18 + breath, 1.39);
                 r.hind_alpha = 0.0;
-                r.front_alpha = 0.0;
-                r.head(0.603, 0.734 - breath * 0.2, 0.19);
-                r.front_near(0.58, 0.86, 0.66, GROUND);
-                r.front_far(0.52, 0.86, 0.58, 0.91);
+                r.head(0.610, 0.756 - lift * 0.31, 0.145);
+                r.front_near(0.564, 0.881, 0.719, 0.916);
+                r.front_far(0.588, 0.868, 0.806, 0.904);
                 r.back_near(0.36, 0.86, 0.46, GROUND);
                 r.back_far(0.40, 0.85, 0.50, 0.91);
-                r.tail(0.218, 0.72, 1.387, 0.21, -0.09);
+                r.tail(0.216, 0.751, 1.41, 0.11, -0.04);
                 r.curl = 1.0;
                 (r.eye_open, r.happy, r.yaw) = (0.0, -1.0, 0.1);
                 r.shadow_w = 0.355;
