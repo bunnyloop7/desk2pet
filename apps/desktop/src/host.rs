@@ -399,6 +399,8 @@ impl<B: PlatformBackend> DesktopHost<B> {
             commands: std::mem::take(&mut self.startup_commands),
             ..Gathered::default()
         };
+        let mut incoming = std::mem::take(&mut self.deferred);
+        incoming.extend(self.backend.drain_platform_events());
         let environment = self.backend.query_environment();
         if environment != self.environment {
             self.environment = environment;
@@ -410,8 +412,6 @@ impl<B: PlatformBackend> DesktopHost<B> {
             self.summon(&mut gathered);
             self.open_settings();
         }
-        let mut incoming = std::mem::take(&mut self.deferred);
-        incoming.extend(self.backend.drain_platform_events());
         for event in incoming {
             let pointer = matches!(
                 event,
@@ -439,6 +439,16 @@ impl<B: PlatformBackend> DesktopHost<B> {
             gathered.commands.push(PetCommand::HideFor(Some(0)));
         }
 
+        if gathered.resumed {
+            self.backend.invalidate_surface();
+            self.pointer_held = false;
+            self.last_cursor = None;
+            self.deferred.clear();
+            gathered.button = None;
+            gathered.pointer = None;
+            gathered.events.clear();
+            gathered.displays_changed = true;
+        }
         let cursor = self.backend.query_cursor_and_modifiers();
         let was_down = self.last_cursor.is_some_and(|last| last.primary_down);
         let primary_down = gathered

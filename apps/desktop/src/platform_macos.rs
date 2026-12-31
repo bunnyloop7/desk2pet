@@ -361,6 +361,7 @@ unsafe extern "C" fn screens_changed(_: Id, _: Sel, _: Id) {
 unsafe extern "C" fn system_woke(_: Id, _: Sel, _: Id) {
     signal(|signals| {
         signals.events.push(PlatformEvent::SleepResumed);
+        signals.front_changed = true;
         signals.screens_changed = true;
         signals.environment_changed = true;
     });
@@ -1357,6 +1358,10 @@ impl PlatformBackend for MacBackend {
     }
 
     fn set_capture_exclusion(&mut self, _enabled: bool) {}
+
+    fn invalidate_surface(&mut self) {
+        self.gate.reset();
+    }
 
     fn open_settings_window(&mut self) {
         self.preferences.requested = true;

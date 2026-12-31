@@ -303,6 +303,7 @@ unsafe extern "system" fn window_proc(
         WM_POWERBROADCAST => {
             signal(|signals| signals.environment_changed = true);
             if wparam == PBT_APMRESUMEAUTOMATIC as WPARAM {
+                signal(|signals| signals.front_changed = true);
                 push(PlatformEvent::SleepResumed);
             }
             return 1;
@@ -1229,6 +1230,11 @@ impl PlatformBackend for WindowsBackend {
         unsafe {
             SetWindowDisplayAffinity(self.picture.window, affinity);
         }
+    }
+
+    fn invalidate_surface(&mut self) {
+        self.gate.reset();
+        self.surface = None;
     }
 
     fn open_settings_window(&mut self) {

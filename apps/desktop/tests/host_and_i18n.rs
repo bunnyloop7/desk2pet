@@ -990,3 +990,66 @@ fn locking_mid_drag_releases_without_a_throw() {
     assert!(output(&rig).hold.is_none());
     assert_ne!(output(&rig).action, ActionKind::Fly);
 }
+
+#[test]
+fn wake_discards_stale_drag_events_and_rechecks_the_monitor() {
+    for platform in [MAC, WINDOWS] {
+        let dir = TempDir::new("resume");
+        let mut rig = Rig::start(&dir, mock(platform));
+        let grab = settle(&mut rig);
+        let backend = rig.host.backend_mut();
+        backend.cursor.primary_down = true;
+        backend.displays[0].display_id = "replacement".into();
+        backend.events = vec![
+            PlatformEvent::PointerDown(grab),
+            PlatformEvent::PointerMove(Point::new(grab.x, grab.y - 200.0)),
+            PlatformEvent::SleepResumed,
+            PlatformEvent::SleepResumed,
+        ];
+        rig.tick(16);
+        assert!(!output(&rig).input_window_enabled);
+        assert_eq!(rig.host.backend().invalidations, 1);
+        assert_eq!(output(&rig).display_id, "replacement");
+        rig.tick(16);
+        assert!(output(&rig).hold.is_none());
+        rig.host.backend_mut().cursor.primary_down = false;
+        rig.run(2400);
+        assert!(output(&rig).visible);
+        settle(&mut rig);
+    }
+}
+
+#[test]
+fn resume_never_overrides_a_timed_hide_or_fullscreen() {
+    let dir = TempDir::new("resume-hidden");
+    let mut rig = Rig::start(&dir, mock(WINDOWS));
+    rig.menu(MenuAction::TimedHide(HidePreset::Minutes30));
+    rig.send(PlatformEvent::Fullscreen(FullscreenSignal::Native(true)));
+    for _ in 0..20 {
+        assert!(!rig.send(PlatformEvent::SleepResumed).visible);
+        assert_eq!(output(&rig).cursor_poll_hz, 0);
+    }
+    rig.unix_ms += 31 * MINUTE_MS;
+    assert!(!rig.send(PlatformEvent::SleepResumed).visible);
+    assert!(
+        rig.send(PlatformEvent::Fullscreen(FullscreenSignal::Native(false)))
+            .visible
+    );
+}
+
+#[test]
+fn wake_releases_a_held_pet_even_if_the_mouse_up_was_lost() {
+    for platform in [MAC, WINDOWS] {
+        let dir = TempDir::new("wake-held");
+        let mut rig = Rig::start(&dir, mock(platform));
+        pick_up(&mut rig);
+        rig.host.backend_mut().cursor.primary_down = false;
+        rig.send(PlatformEvent::SleepResumed);
+        assert!(!output(&rig).input_window_enabled);
+        assert!(output(&rig).hold.is_none());
+        assert_ne!(output(&rig).action, ActionKind::Fly);
+        rig.run(2500);
+        assert_eq!(rig.host.backend().invalidations, 1);
+        assert!(output(&rig).visible);
+    }
+}

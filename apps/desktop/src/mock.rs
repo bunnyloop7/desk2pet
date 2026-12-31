@@ -17,6 +17,7 @@ pub struct MockBackend {
     pub last_frame: Option<PetVisualFrame>,
     pub capture_exclusion: Option<bool>,
     pub form: Option<crate::settings::SettingsForm>,
+    pub invalidations: u32,
     pub settings_opened: u32,
     pub environment: PlatformEnvironment,
     pub watched: Option<u64>,
@@ -35,6 +36,7 @@ impl MockBackend {
             last_frame: None,
             capture_exclusion: None,
             form: None,
+            invalidations: 0,
             settings_opened: 0,
             environment: PlatformEnvironment::default(),
             watched: None,
@@ -105,6 +107,10 @@ impl PlatformBackend for MockBackend {
 
     fn query_environment(&mut self) -> PlatformEnvironment {
         self.environment
+    }
+
+    fn invalidate_surface(&mut self) {
+        self.invalidations += 1;
     }
 
     fn watch_window(&mut self, window_id: Option<u64>) {

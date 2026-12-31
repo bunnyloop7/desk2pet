@@ -123,6 +123,7 @@ pub trait PlatformBackend {
     fn query_environment(&mut self) -> PlatformEnvironment {
         PlatformEnvironment::default()
     }
+    fn invalidate_surface(&mut self) {}
     fn watch_window(&mut self, _window_id: Option<u64>) {}
     fn sync_menus(&mut self, _tray: &[MenuItem], _pet_context: &[MenuItem]) {}
 }
