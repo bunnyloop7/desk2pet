@@ -16,6 +16,7 @@ pub struct MockBackend {
     pub last_output: Option<StepOutput>,
     pub last_frame: Option<PetVisualFrame>,
     pub capture_exclusion: Option<bool>,
+    pub form: Option<crate::settings::SettingsForm>,
     pub settings_opened: u32,
     pub environment: PlatformEnvironment,
     pub watched: Option<u64>,
@@ -33,6 +34,7 @@ impl MockBackend {
             last_output: None,
             last_frame: None,
             capture_exclusion: None,
+            form: None,
             settings_opened: 0,
             environment: PlatformEnvironment::default(),
             watched: None,
@@ -87,6 +89,14 @@ impl PlatformBackend for MockBackend {
 
     fn open_settings_window(&mut self) {
         self.settings_opened += 1;
+    }
+
+    fn settings_active(&self) -> bool {
+        self.settings_opened > 0
+    }
+
+    fn sync_settings(&mut self, form: crate::settings::SettingsForm) {
+        self.form = Some(form);
     }
 
     fn drain_platform_events(&mut self) -> Vec<PlatformEvent> {

@@ -925,6 +925,7 @@ pub struct WindowsBackend {
     watched: Option<Watched>,
     poll_hz: u16,
     frames: u64,
+    preferences: preferences::Preferences,
     settings_requests: u64,
 }
 
@@ -979,6 +980,7 @@ impl WindowsBackend {
             watched: None,
             poll_hz: 0,
             frames: 0,
+            preferences: preferences::Preferences::default(),
             settings_requests: 0,
         })
     }
@@ -1225,10 +1227,21 @@ impl PlatformBackend for WindowsBackend {
     }
 
     fn open_settings_window(&mut self) {
-        self.settings_requests += 1;
+        self.preferences.requested = true;
+    }
+
+    fn settings_active(&self) -> bool {
+        self.preferences.active()
+    }
+
+    fn sync_settings(&mut self, form: crate::settings::SettingsForm) {
+        if self.preferences.sync(form) {
+            self.settings_requests += 1;
+        }
     }
 
     fn drain_platform_events(&mut self) -> Vec<PlatformEvent> {
+        self.preferences.collect_closed();
         let (mut events, screens_changed, front_changed, environment_changed) =
             SIGNALS.with(|signals| {
                 let mut signals = signals.borrow_mut();
@@ -1371,6 +1384,9 @@ impl NativeShell for WindowsBackend {
                 if message.message == WM_QUIT {
                     push(PlatformEvent::QuitRequested);
                 }
+                if self.preferences.route(&message) {
+                    continue;
+                }
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
@@ -1425,3 +1441,5 @@ impl NativeShell for WindowsBackend {
         })
     }
 }
+
+mod preferences;

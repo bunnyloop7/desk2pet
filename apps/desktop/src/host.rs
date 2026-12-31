@@ -138,6 +138,7 @@ pub struct DesktopHost<B: PlatformBackend> {
     notices: Vec<Notice>,
     summon_shortcut: Option<String>,
     hide_shortcut: Option<String>,
+    settings_dirty: bool,
     suppress_onboarding: bool,
     suppress_settings_window: bool,
     startup_commands: Vec<PetCommand>,
@@ -232,6 +233,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
             crash_guard,
             instance,
             notices: Vec::new(),
+            settings_dirty: false,
             suppress_onboarding,
             suppress_settings_window,
             startup_commands,
@@ -437,6 +439,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
         self.poll_watch(now, &mut gathered.window_events);
         let fullscreen = self.next_fullscreen_signal(now);
         let displays_changed = gathered.displays_changed.then(|| {
+            self.settings_dirty = true;
             self.displays = self.backend.query_displays();
             self.displays.clone()
         });
@@ -469,6 +472,20 @@ impl<B: PlatformBackend> DesktopHost<B> {
             .visible
             .then(|| build_frame(&output, self.engine.config(), &self.appearance));
         self.backend.apply_frame(&output, frame.as_ref());
+        if std::mem::take(&mut self.settings_dirty) && self.backend.settings_active() {
+            let notice = self
+                .notices
+                .last()
+                .map(|n| n.text.clone())
+                .unwrap_or_default();
+            self.backend
+                .sync_settings(crate::settings::SettingsForm::new(
+                    &self.settings,
+                    self.tray_menu(clock),
+                    self.shortcuts(),
+                    notice,
+                ));
+        }
         HostTick {
             next_wake_ms: output.next_wake_ms,
             visible: output.visible,
@@ -553,6 +570,13 @@ impl<B: PlatformBackend> DesktopHost<B> {
                 self.backend
                     .set_capture_exclusion(self.settings.exclude_from_capture);
             }
+            MenuAction::AllowApp(app) => {
+                self.settings.pet.excluded_apps.retain(|item| item != &app)
+            }
+            MenuAction::SetModifier(enabled) => {
+                self.settings.pet.modifier_override_enabled = enabled
+            }
+            MenuAction::SetReducedMotion(enabled) => self.settings.pet.reduced_motion = enabled,
             MenuAction::ExcludeApp(app) => {
                 let excluded = &mut self.settings.pet.excluded_apps;
                 if !excluded
@@ -594,6 +618,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
     }
 
     fn open_settings(&mut self) {
+        self.settings_dirty = true;
         self.backend.open_settings_window();
         if std::mem::take(&mut self.settings.notify_crash_stopped) {
             self.persist();
@@ -609,6 +634,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
     }
 
     fn persist(&mut self) {
+        self.settings_dirty = true;
         if self.store.save(&self.settings).is_err() {
             self.notify(NoticeKind::SaveFailed, "");
         }

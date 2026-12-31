@@ -75,6 +75,9 @@ pub enum MenuAction {
     ToggleCaptureExclusion,
     Locale(Locale),
     ExcludeApp(String),
+    AllowApp(String),
+    SetModifier(bool),
+    SetReducedMotion(bool),
     OpenSettings,
     Quit,
 }
@@ -111,6 +114,10 @@ pub trait PlatformBackend {
     fn apply_frame(&mut self, output: &StepOutput, frame: Option<&PetVisualFrame>);
     fn set_capture_exclusion(&mut self, enabled: bool);
     fn open_settings_window(&mut self);
+    fn settings_active(&self) -> bool {
+        false
+    }
+    fn sync_settings(&mut self, _form: crate::settings::SettingsForm) {}
     fn drain_platform_events(&mut self) -> Vec<PlatformEvent>;
     fn query_environment(&mut self) -> PlatformEnvironment {
         PlatformEnvironment::default()

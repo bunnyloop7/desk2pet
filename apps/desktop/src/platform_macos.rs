@@ -521,7 +521,10 @@ unsafe fn menu_target_class() -> Id {
     register_class(
         c"D2pMenuTarget",
         c"NSObject",
-        &[(c"choose:", menu_chosen)],
+        &[
+            (c"choose:", menu_chosen),
+            (c"changePreference:", preferences::changed),
+        ],
         &[],
     )
 }
@@ -1055,6 +1058,7 @@ pub struct MacBackend {
     active_checked: Option<Instant>,
     poll_hz: u16,
     frames: u64,
+    preferences: preferences::Preferences,
     settings_requests: u64,
 }
 
@@ -1109,6 +1113,7 @@ impl MacBackend {
                 active_checked: None,
                 poll_hz: 0,
                 frames: 0,
+                preferences: preferences::Preferences::default(),
                 settings_requests: 0,
             })
         }
@@ -1238,6 +1243,7 @@ impl Drop for MacBackend {
             if let Some(menu) = menus.pet {
                 msg!(menu, c"release"; ());
             }
+            drop(std::mem::take(&mut self.preferences));
             msg!(self.menu_target, c"release"; ());
             if !self.hotkey_handler.is_null() {
                 RemoveEventHandler(self.hotkey_handler);
@@ -1353,10 +1359,21 @@ impl PlatformBackend for MacBackend {
     fn set_capture_exclusion(&mut self, _enabled: bool) {}
 
     fn open_settings_window(&mut self) {
-        self.settings_requests += 1;
+        self.preferences.requested = true;
+    }
+
+    fn settings_active(&self) -> bool {
+        self.preferences.active()
+    }
+
+    fn sync_settings(&mut self, form: crate::settings::SettingsForm) {
+        if self.preferences.sync(form, self.menu_target) {
+            self.settings_requests += 1;
+        }
     }
 
     fn drain_platform_events(&mut self) -> Vec<PlatformEvent> {
+        self.preferences.collect_closed();
         let _pool = Pool::new();
         let signals = SIGNALS.with(|signals| std::mem::take(&mut *signals.borrow_mut()));
         let mut events = signals.events;
@@ -1504,3 +1521,5 @@ impl NativeShell for MacBackend {
         }
     }
 }
+
+mod preferences;

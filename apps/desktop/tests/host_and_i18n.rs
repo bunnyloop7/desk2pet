@@ -666,6 +666,9 @@ fn reaches_the_host(platform: PlatformConvention, action: MenuAction) {
             assert!(stored.exclude_from_capture);
             assert_eq!(rig.host.backend().capture_exclusion, Some(true));
         }
+        MenuAction::AllowApp(app) => assert!(!stored.pet.excluded_apps.contains(&app)),
+        MenuAction::SetModifier(value) => assert_eq!(stored.pet.modifier_override_enabled, value),
+        MenuAction::SetReducedMotion(value) => assert_eq!(stored.pet.reduced_motion, value),
         MenuAction::ExcludeApp(app) => assert_eq!(stored.pet.excluded_apps, vec![app]),
         MenuAction::Locale(locale) => assert_eq!(stored.locale, locale),
         MenuAction::OpenSettings => assert_eq!(rig.host.backend().settings_opened, 1),
@@ -880,4 +883,51 @@ fn a_quick_click_pokes_without_lifting() {
     rig.tick(16);
     assert!(output(&rig).hold.is_none());
     assert_eq!(output(&rig).action, ActionKind::LookAt);
+}
+
+#[test]
+fn settings_follow_the_tray_and_restore_individual_exclusions() {
+    for platform in [MAC, WINDOWS] {
+        let dir = TempDir::new("preferences");
+        let mut rig = Rig::start(&dir, mock(platform));
+        rig.tick(16);
+        assert!(rig.host.backend().form.is_none());
+        rig.menu(MenuAction::OpenSettings);
+        let form = rig.host.backend().form.as_ref().unwrap();
+        assert_eq!(form.title, text(Locale::Ko, Message::SettingsTitle));
+        assert!(form.shortcuts.contains("Ctrl+"));
+        assert!(form.rows.iter().all(|row| row.selected < row.choices.len()));
+        let pick = |rig: &Rig, action: MenuAction| {
+            let form = rig.host.backend().form.as_ref().unwrap();
+            for (i, row) in form.rows.iter().enumerate() {
+                for (j, choice) in row.choices.iter().enumerate() {
+                    if choice.action.as_ref() == Some(&action) {
+                        return form.action(i, j).unwrap();
+                    }
+                }
+            }
+            panic!("missing {action:?}");
+        };
+        rig.menu(pick(&rig, MenuAction::SetSize(160)));
+        rig.menu(pick(&rig, MenuAction::SetModifier(false)));
+        rig.menu(pick(&rig, MenuAction::SetReducedMotion(true)));
+        rig.menu(MenuAction::ExcludeApp("Editor".into()));
+        rig.menu(MenuAction::ExcludeApp("Mail".into()));
+        rig.menu(pick(&rig, MenuAction::AllowApp("Editor".into())));
+        rig.menu(MenuAction::Locale(Locale::En));
+        let form = rig.host.backend().form.as_ref().unwrap();
+        assert_eq!(form.title, text(Locale::En, Message::SettingsTitle));
+        assert_eq!(form.action(999, 0), None);
+        assert_eq!(form.action(0, 999), None);
+        assert!(form
+            .rows
+            .iter()
+            .any(|row| row.choices[row.selected].action == Some(MenuAction::SetSize(160))));
+        let settings = SettingsStore::new(dir.paths(), platform).load().0;
+        assert_eq!(settings.pet.excluded_apps, ["Mail"]);
+        assert_eq!(settings.pet.size_px, 160.0);
+        assert!(!settings.pet.modifier_override_enabled);
+        assert!(settings.pet.reduced_motion);
+        assert_eq!(rig.host.engine_config(), &settings.pet);
+    }
 }

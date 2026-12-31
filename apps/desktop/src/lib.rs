@@ -13,5 +13,6 @@ pub mod paths;
 pub mod platform_macos;
 #[cfg(target_os = "windows")]
 pub mod platform_windows;
+pub mod settings;
 pub mod shortcut;
 pub mod store;

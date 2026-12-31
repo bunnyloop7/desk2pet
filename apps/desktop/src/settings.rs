@@ -1,0 +1,154 @@
+use crate::backend::MenuAction;
+use crate::i18n::{text, Message};
+use crate::menu::MenuItem;
+use crate::store::AppSettings;
+
+#[derive(Debug)]
+pub struct Row {
+    pub label: String,
+    pub choices: Vec<MenuItem>,
+    pub selected: usize,
+}
+
+impl Row {
+    fn new(label: &str, mut choices: Vec<MenuItem>, fallback: &str) -> Self {
+        let selected = choices
+            .iter()
+            .position(|item| item.checked)
+            .unwrap_or_else(|| {
+                choices.insert(
+                    0,
+                    MenuItem {
+                        label: fallback.into(),
+                        action: None,
+                        checked: false,
+                        enabled: false,
+                        return_at_unix_ms: None,
+                        children: Vec::new(),
+                    },
+                );
+                0
+            });
+        Self {
+            label: label.into(),
+            choices,
+            selected,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct SettingsForm {
+    pub title: String,
+    pub hint: String,
+    pub rows: Vec<Row>,
+    pub shortcuts: String,
+    pub notice: String,
+}
+
+impl SettingsForm {
+    pub fn action(&self, row: usize, choice: usize) -> Option<MenuAction> {
+        self.rows.get(row)?.choices.get(choice)?.action.clone()
+    }
+
+    pub(crate) fn new(
+        settings: &AppSettings,
+        tray: Vec<MenuItem>,
+        shortcuts: (Option<&str>, Option<&str>),
+        notice: String,
+    ) -> Self {
+        let label = |key| text(settings.locale, key);
+        let mut rows = Vec::new();
+        for group in tray {
+            let Some(first) = group.children.first().and_then(|item| item.action.as_ref()) else {
+                continue;
+            };
+            let fallback = match first {
+                MenuAction::SetSize(_) => format!("{} px", settings.pet.size_px),
+                MenuAction::PinDisplay(_) => label(Message::Disconnected).into(),
+                MenuAction::SetActivityRange(_)
+                | MenuAction::SetLiveliness(_)
+                | MenuAction::Locale(_) => String::new(),
+                _ => continue,
+            };
+            rows.push(Row::new(&group.label, group.children, &fallback));
+        }
+        let mut toggle = |key, on, action: fn(bool) -> MenuAction| {
+            let choices = [(Message::Off, false), (Message::On, true)]
+                .into_iter()
+                .map(|(key, value)| MenuItem::choice(label(key), action(value), value == on))
+                .collect();
+            rows.push(Row::new(label(key), choices, ""));
+        };
+        toggle(
+            Message::ShiftTouch,
+            settings.pet.modifier_override_enabled,
+            MenuAction::SetModifier,
+        );
+        toggle(
+            Message::ReduceMotion,
+            settings.pet.reduced_motion,
+            MenuAction::SetReducedMotion,
+        );
+        let excluded = &settings.pet.excluded_apps;
+        let prompt = if excluded.is_empty() {
+            Message::NoExclusions
+        } else {
+            Message::RestoreApp
+        };
+        rows.push(Row::new(
+            label(Message::ExcludedApps),
+            excluded
+                .iter()
+                .map(|app| {
+                    MenuItem::choice(
+                        app.replace('\0', "�"),
+                        MenuAction::AllowApp(app.clone()),
+                        false,
+                    )
+                })
+                .collect(),
+            label(prompt),
+        ));
+        let shortcut =
+            |key, chord: Option<&str>| format!("{}  {}", label(key), chord.unwrap_or("—"));
+        Self {
+            title: label(Message::SettingsTitle).into(),
+            hint: label(Message::SettingsHint).into(),
+            rows,
+            shortcuts: format!(
+                "{}     {}",
+                shortcut(Message::SummonPet, shortcuts.0),
+                shortcut(Message::TimedHide, shortcuts.1)
+            ),
+            notice,
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(crate) mod native {
+    use super::*;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static FORM: RefCell<Option<SettingsForm>> = const { RefCell::new(None) };
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn with_form(f: impl FnOnce(&SettingsForm)) {
+        FORM.with(|value| {
+            if let Some(form) = value.borrow().as_ref() {
+                f(form);
+            }
+        });
+    }
+
+    pub fn install(form: Option<SettingsForm>) {
+        FORM.with(|value| *value.borrow_mut() = form);
+    }
+
+    pub fn choice(row: usize, index: usize) -> Option<MenuAction> {
+        FORM.with(|value| value.borrow().as_ref()?.action(row, index))
+    }
+}
