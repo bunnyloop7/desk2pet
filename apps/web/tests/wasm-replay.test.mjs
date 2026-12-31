@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { PET_LOOKS } from '../src/types.ts';
+import { PET_LOOKS, PET_SIZES } from '../src/types.ts';
 import { MAX_FRAMES, Recorder, ReplaySession } from '../src/replay.ts';
 import { loadModule, PetWasmClient } from '../src/wasm.ts';
 
@@ -156,4 +156,50 @@ test('all pet portraits are distinct, persistent on reset and replayable through
     assert.deepEqual(replay.seek(index).frame, frames[index]);
   }
   engine.free();
+});
+
+test('resizing to each preset keeps the floor and replay in sync', () => {
+  assert.deepEqual(PET_SIZES, [64, 96, 128, 160, 240, 320]);
+  const engine = PetWasmClient.create(module, SEED, config, displays);
+  const cursor = { x: 30, y: 100 };
+  const initial = engine.step({ now_ms: 1000, local_hour: 14, cursor });
+  const recorder = new Recorder(engine);
+  const frames = PET_SIZES.map((size_px, i) => {
+    const next = { ...config, size_px };
+    const input = { now_ms: 1200 + 200 * i, local_hour: 14, cursor };
+    engine.updateConfig(next);
+    recorder.push({ input, config: next });
+    const result = engine.step(input);
+    assert.equal(result.frame.size_px, size_px);
+    assert.deepEqual(result.step.position, initial.step.position);
+    const b = result.frame.bounding_box;
+    assert.ok(b.width > size_px * 0.5 && b.width <= size_px);
+    assert.ok(b.height > size_px * 0.5 && b.height <= size_px);
+    return result.frame;
+  });
+  const replay = new ReplaySession(recorder.finish());
+  for (const i of [5, 0, 3, 1, 4, 2]) assert.deepEqual(replay.seek(i).frame, frames[i]);
+  engine.free();
+});
+
+test('shrinking a pet shrinks its interactive area without losing the four grips', () => {
+  const controls = { local_hour: 14, shift_down: true };
+  for (const [dx, dy, grip] of [[14, 14, 'HoldScruff'], [14, 48, 'HoldArmpits'],
+    [-4, 45, 'HoldBelly'], [-4, 24, 'HoldBottom']]) {
+    const engine = PetWasmClient.create(module, SEED, config, displays);
+    const { step: { position: p } } = engine.step({ now_ms: 1000, cursor: { x: 0, y: 0 }, ...controls });
+    engine.updateConfig({ ...config, size_px: 64 });
+    const outside = { x: p.x + 36, y: p.y - 32 };
+    const cursor = { x: p.x + dx, y: p.y - 64 + dy };
+    const probe = (now_ms, cursor, extra = {}) => engine.step({ ...controls, now_ms, cursor, ...extra }).step;
+    assert.equal(probe(1100, outside).input_window_enabled, false);
+    assert.equal(probe(1200, cursor).input_window_enabled, true);
+    probe(1216, cursor, { primary_down: true, events: ['PrimaryDown'] });
+    const lifted = { x: cursor.x, y: cursor.y - 60 };
+    probe(1250, lifted, { primary_down: true });
+    const result = probe(1500, lifted, { primary_down: true });
+    assert.equal(result.action, grip);
+    assert.ok(result.hold);
+    engine.free();
+  }
 });

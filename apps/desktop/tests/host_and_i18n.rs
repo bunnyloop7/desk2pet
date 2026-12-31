@@ -1120,6 +1120,52 @@ fn first_run_hints_follow_visibility_language_skip_and_replay() {
 }
 
 #[test]
+fn compact_sizes_apply_from_both_menus_and_survive_relaunch() {
+    for platform in [MAC, WINDOWS] {
+        let dir = TempDir::new("sizes");
+        let mut rig = Rig::start(&dir, mock(platform));
+        rig.tick(16);
+        rig.menu(MenuAction::OpenSettings);
+        rig.menu(MenuAction::Sleep);
+        rig.run(3_000);
+        assert!(output(&rig).asleep);
+        let sizes = [64, 96, 128, 160, 240, 320];
+        for size in sizes.into_iter().rev() {
+            let action = MenuAction::SetSize(size);
+            rig.menu(action.clone());
+            let frame = rig.host.backend().last_frame.as_ref().unwrap();
+            assert_eq!(frame.size_px, size as f32);
+            assert!(output(&rig).asleep);
+            for menu in [rig.host.context_menu(), rig.host.tray_menu(rig.clock())] {
+                let choices = flatten(&menu)
+                    .into_iter()
+                    .filter_map(|it| match it.action {
+                        Some(MenuAction::SetSize(n)) => Some((n, it.checked)),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(choices, sizes.map(|s| (s, s == size)));
+            }
+            let form = rig.host.backend().form.as_ref().unwrap();
+            let row = form
+                .rows
+                .iter()
+                .find(|row| row.choices[row.selected].action.as_ref() == Some(&action))
+                .unwrap();
+            assert_eq!(row.choices[row.selected].label, format!("{size} px"));
+        }
+        rig.host.shutdown().unwrap();
+        let mut restored = Rig::start(&dir, mock(platform));
+        restored.tick(16);
+        assert_eq!(restored.host.engine_config().size_px, 64.0);
+        assert_eq!(
+            restored.host.backend().last_frame.as_ref().unwrap().size_px,
+            64.0
+        );
+    }
+}
+
+#[test]
 fn resting_pose_survives_cursor_polls_but_not_resize_or_hiding() {
     let dir = TempDir::new("idle-pose");
     let mut rig = Rig::start(&dir, mock(MAC));

@@ -183,7 +183,7 @@ fn half_second_stall_does_not_explode() {
 
 #[test]
 fn every_zone_offers_a_24px_target() {
-    for size in [48.0, 96.0, 160.0, 240.0, 320.0] {
+    for size in [48.0, 64.0, 96.0, 128.0, 160.0, 240.0, 320.0] {
         for facing in [Facing::Left, Facing::Right] {
             for (species, _) in SPECIES {
                 let profile = species.body_profile(size);
@@ -191,8 +191,15 @@ fn every_zone_offers_a_24px_target() {
                     if zone == GrabZone::Scruff && species != PetSpecies::Cat {
                         continue;
                     }
-                    let low = -48;
-                    let high = size as i32 + 48;
+                    // Every lift must fit in the real input window. The tail
+                    // only startles the pet and cannot initiate a lift.
+                    let padding = if size >= 64.0 && zone != GrabZone::Tail {
+                        0
+                    } else {
+                        48
+                    };
+                    let low = -padding;
+                    let high = size as i32 + padding;
                     let mut runs = vec![0u32; (high - low) as usize];
                     let mut square = false;
                     for y in low..high {

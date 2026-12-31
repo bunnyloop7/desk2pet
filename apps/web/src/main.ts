@@ -2,14 +2,13 @@ import './style.css';
 import { Desktop } from './desktop.ts';
 import { dictionaries, type Key, type Lang } from './i18n.ts';
 import { setupPetPicker } from './picker.ts';
-import { PET_LOOKS } from './types.ts';
+import { PET_LOOKS, PET_SIZES } from './types.ts';
 import { Renderer } from './renderer.ts';
 import { Recorder, ReplaySession, type Recording } from './replay.ts';
 import type { ActionKind, DisplayInfo, InputEvent, PetCommand, PetConfig, PetInput, Rendered, WindowEvent } from './types.ts';
 import { loadModule, PetWasmClient } from './wasm.ts';
 
 const SEED = 20240611n;
-const PET_SIZE = 152;
 const TASKBAR = 48;
 const LURE_RADIUS = 280;
 const RAMP_MS = 1000;
@@ -59,13 +58,17 @@ async function start(): Promise<void> {
   const menu = $('#menu');
   const renderer = new Renderer($<HTMLCanvasElement>('#pet'));
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const size = $<HTMLSelectElement>('#pet-size');
+  const savedSize = stored('size');
+  const initialSize = PET_SIZES.find((px) => String(px) === savedSize) ?? 128;
+  for (const px of PET_SIZES) size.add(new Option(`${px} px`, String(px), false, px === initialSize));
   const savedLook = stored('look');
   const initialLook = PET_LOOKS.find((look) => look === savedLook) ?? 'ink';
   const config: PetConfig = {
     look: initialLook,
     activity_range: 'normal',
     liveliness: 'normal',
-    size_px: PET_SIZE,
+    size_px: initialSize,
     reduced_motion: reduced.matches,
     on_battery: false,
     excluded_apps: [],
@@ -104,7 +107,7 @@ async function start(): Promise<void> {
     return {
       display_id: 'stage',
       frame: { x: 0, y: 0, width, height },
-      work_area: { x: 0, y: top, width, height: Math.max(PET_SIZE, height - top - TASKBAR) },
+      work_area: { x: 0, y: top, width, height: Math.max(config.size_px, height - top - TASKBAR) },
       dock_rect: { x: 0, y: height - TASKBAR, width, height: TASKBAR },
       scale_factor: window.devicePixelRatio || 1,
       refresh_hz: 60,
@@ -162,8 +165,8 @@ async function start(): Promise<void> {
   const localHour = () => (hour === 'auto' ? new Date().getHours() : Number(hour));
   const overPet = () => {
     const { position } = last.step;
-    return last.step.visible && pointer.x >= position.x - PET_SIZE / 2 && pointer.x < position.x + PET_SIZE / 2
-      && pointer.y >= position.y - PET_SIZE && pointer.y < position.y;
+    return last.step.visible && pointer.x >= position.x - config.size_px / 2 && pointer.x < position.x + config.size_px / 2
+      && pointer.y >= position.y - config.size_px && pointer.y < position.y;
   };
 
   function liveStep(): Rendered {
@@ -256,7 +259,7 @@ async function start(): Promise<void> {
     const now = performance.now();
     const { position, next_wake_ms: next } = last.step;
     const ramp = now - pointer.movedAt < RAMP_MS
-      && Math.hypot(pointer.x - position.x, pointer.y - (position.y - PET_SIZE / 2)) <= LURE_RADIUS;
+      && Math.hypot(pointer.x - position.x, pointer.y - (position.y - config.size_px / 2)) <= LURE_RADIUS;
     resting = !(pointer.down || ramp || windowsDirty || (next !== null && next <= now + 32));
     present(last);
     if (!resting) raf = requestAnimationFrame(tick);
@@ -473,6 +476,16 @@ async function start(): Promise<void> {
     configDirty = true;
     wake();
   };
+  size.addEventListener('change', () => {
+    const px = PET_SIZES.find((choice) => String(choice) === size.value);
+    if (!px || px === config.size_px) return;
+    leaveReplay();
+    const height = display().work_area.height;
+    config.size_px = px;
+    store('size', String(px));
+    if (height !== display().work_area.height) displaysDirty = true;
+    reconfigure();
+  });
   reduced.addEventListener('change', () => {
     config.reduced_motion = reduced.matches;
     reconfigure();

@@ -6,11 +6,7 @@ use crate::backend::{HidePreset, MenuAction};
 use crate::i18n::{text, Message};
 use crate::store::{AppSettings, Locale, HIDE_UNTIL_SUMMONED};
 
-const SIZES: [(u32, Message); 3] = [
-    (160, Message::SizeSmall),
-    (240, Message::SizeMedium),
-    (320, Message::SizeLarge),
-];
+const SIZES: [u32; 6] = [64, 96, 128, 160, 240, 320];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct MenuItem {
@@ -95,6 +91,22 @@ fn pet_menu(settings: &AppSettings) -> MenuItem {
         })
         .collect();
     MenuItem::submenu(text(settings.locale, Message::ChoosePet), choices)
+}
+
+fn size_menu(settings: &AppSettings) -> MenuItem {
+    MenuItem::submenu(
+        text(settings.locale, Message::Size),
+        SIZES
+            .into_iter()
+            .map(|size| {
+                MenuItem::choice(
+                    format!("{size} px"),
+                    MenuAction::SetSize(size),
+                    settings.pet.size_px == size as f32,
+                )
+            })
+            .collect(),
+    )
 }
 
 fn language_menu(current: Locale) -> MenuItem {
@@ -188,6 +200,7 @@ pub fn build_tray_menu(
         hide_menu(locale),
         MenuItem::action(label(Message::PutToSleep), MenuAction::Sleep),
         pet_menu(settings),
+        size_menu(settings),
         MenuItem::submenu(
             label(Message::ActivityRange),
             ranges
@@ -215,19 +228,6 @@ pub fn build_tray_menu(
                 .collect(),
         ),
         MenuItem::submenu(label(Message::Monitor), vec![all_monitors]),
-        MenuItem::submenu(
-            label(Message::Size),
-            SIZES
-                .into_iter()
-                .map(|(size, name)| {
-                    MenuItem::choice(
-                        label(name),
-                        MenuAction::SetSize(size),
-                        pet.size_px == size as f32,
-                    )
-                })
-                .collect(),
-        ),
         MenuItem::choice(
             label(Message::Sound),
             MenuAction::ToggleSound,
@@ -257,6 +257,7 @@ pub fn build_pet_context_menu(settings: &AppSettings, perched_app: Option<&str>)
         item(Message::Sit, MenuAction::Sit),
         item(Message::Sleep, MenuAction::Sleep),
         pet_menu(settings),
+        size_menu(settings),
         hide_menu(locale),
     ];
     if let Some(app) = perched_app {

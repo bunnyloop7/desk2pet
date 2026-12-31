@@ -77,21 +77,25 @@ pub fn hit_test_grab_zone(
     if !(0.0..extent).contains(&forward) || !(0.0..extent).contains(&down) {
         return GrabZone::Bottom;
     }
+    // Four columns would leave only 8 px of the head inside a 64 px
+    // window. Stack the grips vertically without extending the input window.
     let column = extent / 4.0;
-    let zone = if forward < column {
-        GrabZone::Tail
-    } else if forward < column * 2.0 {
-        GrabZone::Bottom
-    } else if forward < column * 3.0 {
-        if down < extent * 0.375 {
-            GrabZone::Bottom
+    let shoulder = extent - margin - column;
+    let belly = shoulder - column;
+    let tail = (margin + pet_size_px * 0.25).min(belly);
+    let belly_top = extent * if margin > 0.0 { 0.5 } else { 0.375 };
+    let zone = if forward >= shoulder {
+        if down < extent / 2.0 {
+            GrabZone::Scruff
         } else {
-            GrabZone::Belly
+            GrabZone::Armpits
         }
-    } else if down < extent / 2.0 {
-        GrabZone::Scruff
+    } else if forward < tail && (margin == 0.0 || down < extent / 2.0) {
+        GrabZone::Tail
+    } else if forward >= belly && down >= belly_top {
+        GrabZone::Belly
     } else {
-        GrabZone::Armpits
+        GrabZone::Bottom
     };
     if zone != GrabZone::Tail && profile.ungrabbable.contains(&zone) {
         GrabZone::Armpits

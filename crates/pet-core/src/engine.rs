@@ -507,9 +507,9 @@ impl PetEngine {
     pub fn set_config(&mut self, config: PetConfig) {
         let interrupted_grab =
             self.config.species != config.species && (self.hold.is_some() || self.press.is_some());
-        let geometry_changed = interrupted_grab
-            || self.config.size_px != config.size_px
-            || self.config.pinned_display_id != config.pinned_display_id;
+        let display_changed = self.config.pinned_display_id != config.pinned_display_id;
+        let geometry_changed =
+            interrupted_grab || display_changed || self.config.size_px != config.size_px;
         self.profile = config.species.body_profile(config.size_px);
         self.config = config;
         if !geometry_changed {
@@ -521,6 +521,15 @@ impl PetEngine {
             self.requests.push(ShellRequest::ClearStuckHold);
         }
         if self.motion.is_none() && !self.hidden {
+            if !display_changed
+                && self.perch.is_none()
+                && self.action.is_rest()
+                && self.queue.is_empty()
+                && !self.following
+            {
+                self.position = self.clamp(self.position);
+                return;
+            }
             if let Some(perch) = &self.perch {
                 if let Some((position, loaf)) = self.fit_perch(perch.bounds, self.position.x) {
                     self.position = position;

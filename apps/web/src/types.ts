@@ -46,6 +46,7 @@ export interface WindowSnapshot {
   is_cloaked: boolean;
 }
 
+export const PET_SIZES = [64, 96, 128, 160, 240, 320] as const;
 export const PET_LOOKS = ['ink', 'ginger', 'calico', 'beagle', 'corgi', 'dachshund', 'snow', 'lop', 'dutch'] as const;
 export type PetLook = (typeof PET_LOOKS)[number];
 
