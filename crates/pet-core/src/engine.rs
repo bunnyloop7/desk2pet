@@ -770,6 +770,9 @@ impl PetEngine {
         self.close_spending();
         self.stop_micro();
         self.blend_from = Some((self.shown.0, self.shown.1, self.now_ms));
+        if step.action.is_stride_locked() && !self.action.is_stride_locked() {
+            self.stride_phase = 0.0;
+        }
         self.action = step.action;
         self.priority = step.priority;
         self.started_ms = self.now_ms;
@@ -2037,7 +2040,13 @@ impl PetEngine {
                 if !self.following && speed > ABANDON_SPEED {
                     return;
                 }
-                let action = if self.lure.band() == InterestBand::Stalk {
+                // The pointer can keep moving within reach indefinitely. Let
+                // the last step settle instead of freezing a paw in midair.
+                let settled = (FOLLOW_NEAR_PX..=FOLLOW_FAR_PX).contains(&distance)
+                    && self.follow_velocity.x.hypot(self.follow_velocity.y) < 8.0 * self.scale();
+                let action = if settled {
+                    ActionKind::Stand
+                } else if self.lure.band() == InterestBand::Stalk {
                     ActionKind::Stalk
                 } else if distance > 300.0
                     || (self.following && self.action == ActionKind::Run && distance > 265.0)

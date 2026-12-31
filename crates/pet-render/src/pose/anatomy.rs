@@ -9,7 +9,7 @@ impl Posing<'_> {
         }
         match self.design.species() {
             PetSpecies::Dog => self.dog(r, action, phase),
-            PetSpecies::Rabbit => self.rabbit(r, action, phase),
+            PetSpecies::Rabbit => self.rabbit(r, action),
             PetSpecies::Cat => {
                 if matches!(
                     action,
@@ -146,8 +146,8 @@ impl Posing<'_> {
             r.head_scale *= 0.92;
         }
         if walk {
-            r.ear_left += 0.253 * beat;
-            r.ear_right -= 0.24 * beat;
+            r.ear_left += 0.114 * beat;
+            r.ear_right -= 0.094 * beat;
             r.head_rot += 0.03 * beat;
             r.gape = r.gape.max(0.46 + 0.066 * beat);
         }
@@ -180,11 +180,8 @@ impl Posing<'_> {
         }
     }
 
-    fn rabbit(&self, r: &mut Rig, action: ActionKind, phase: f32) {
+    fn rabbit(&self, r: &mut Rig, action: ActionKind) {
         use ActionKind::*;
-        let angle = phase * TAU;
-        let hop = (angle.sin()).powi(2);
-        let leap = action == Run;
         r.head_scale *= if self.design == PetLook::Lop {
             0.981
         } else {
@@ -207,25 +204,6 @@ impl Posing<'_> {
             r.head_x -= 0.02;
             r.tail_x += 0.022;
             r.tail_y += 0.033;
-            if action.is_stride_locked() {
-                let gait = Stride {
-                    length: self.profile.stride_for(action) / self.size,
-                    lift: if leap { 0.12 } else { 0.079 },
-                    front: 0.633,
-                    back: 0.36,
-                };
-                (r.front_near_px, r.front_near_py) = gait.paw(gait.front, phase, GROUND);
-                (r.front_far_px, r.front_far_py) = gait.paw(gait.front + 0.069, phase, 0.883);
-                (r.back_near_px, r.back_near_py) = gait.paw(gait.back, phase + 0.5, GROUND);
-                (r.back_far_px, r.back_far_py) = gait.paw(gait.back - 0.057, phase + 0.5, 0.895);
-                let rise = hop * if leap { 0.067 } else { 0.047 };
-                r.torso_y -= rise;
-                r.head_y -= 0.75 * rise;
-                r.torso_rot -= angle.sin() * 0.14;
-                r.tail_y -= rise + angle.sin() * 0.028;
-                r.ear_left += 0.25 * (angle - 0.97).sin();
-                r.ear_right -= 0.181 * (angle - 0.54).sin();
-            }
         }
         if matches!(action, Sit | PawTap | LookAt) {
             r.torso_sx *= 1.067;

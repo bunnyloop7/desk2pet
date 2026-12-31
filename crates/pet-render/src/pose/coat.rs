@@ -8,19 +8,23 @@ impl Painter<'_> {
         paw: (f32, f32),
         alpha: f32,
         pads: f32,
+        travel: f32,
     ) {
         let b = self.look.body;
         let c = self.colors;
         let far = matches!(kind, PartKind::BackLegFar | PartKind::FrontLegFar);
         let fill = if far {
-            c.body.mix(c.outline, 0.35)
+            c.body.mix(c.outline, 0.35 + 0.073 * travel)
         } else {
             c.body
         };
         let (dx, dy) = (paw.0 - hip.0, paw.1 - hip.1);
-        let length = dx.hypot(dy);
-        let angle = (-dx).atan2(dy);
+        // Keep the sole level on the ground. As a stride blends out, return
+        // to the limb-local frame used by the hanging and paw-pad poses.
+        let angle = (-dx).atan2(dy) * (1.0 - travel);
+        let (x, y) = rotate(dx, dy, -angle);
         let back = matches!(kind, PartKind::BackLegNear | PartKind::BackLegFar);
+        let rabbit = self.design.species() == PetSpecies::Rabbit;
         let (r, w) = match self.design.species() {
             PetSpecies::Rabbit if back => (b.paw_radius * 1.07, b.leg_radius * 1.45),
             PetSpecies::Dog => (b.paw_radius * 1.023, b.leg_radius * 1.04),
@@ -31,34 +35,72 @@ impl Painter<'_> {
         } else {
             c.accent.mix(c.body, if far { 0.20 } else { 0.02 })
         };
-        let start = (-w, 0.0);
+        let up = ((GROUND - paw.1) * 9.0).clamp(0.0, 1.0);
+        let heel = if back && rabbit { 1.53 } else { 1.0 };
+        let haunch = if back && rabbit { 1.24 } else { 1.0 };
+        let flex = w * travel * (y / 0.15).clamp(0.0, 1.0);
+        let knee = x * 0.35 + flex * if back { 0.36 } else { -0.19 };
+        let ankle = x * 0.70 - flex * (if back { 0.49 } else { 0.13 } + 0.24 * up);
+        let shin = w * (1.0 - 0.32 * travel);
+        let thigh = w * (1.0 + (haunch - 1.0) * travel);
+        let sole = r * (1.0 - 0.14 * travel);
+        let toe = r * (1.0 + 0.13 * travel);
+        let rear = r * (1.0 + (heel - 1.0) * travel);
+        let start = (-thigh, 0.0);
         let curve = [
-            [-w * 0.79, length * 0.44, -r, length - r * 0.27],
-            [-r * 1.17, length + r * 0.89, -r * 0.025, length + r * 0.935],
-            [r * 1.15, length + r * 0.89, r, length - r * 0.17],
-            [w * 0.85, length * 0.44, w, 0.0],
-            [w * 0.95, -w * 0.87, 0.0, -w * 0.83],
-            [-w, -w * 0.83, -w, 0.0],
+            [
+                knee - thigh,
+                y * 0.32,
+                0.5 * (knee - thigh + ankle - shin),
+                y * 0.52,
+            ],
+            [ankle - shin, y * 0.72, x - rear, y - sole * 0.27],
+            [
+                x - rear * 1.17,
+                y + sole * 0.89,
+                x - r * 0.025,
+                y + sole * 0.935,
+            ],
+            [x + toe * 1.15, y + sole * 0.89, x + toe, y - sole * 0.17],
+            [
+                ankle + shin,
+                y * 0.71,
+                0.5 * (knee + thigh + ankle + shin),
+                y * 0.50,
+            ],
+            [knee + thigh, y * 0.29, thigh, 0.0],
+            [thigh * 0.95, -thigh * 0.87, 0.0, -thigh * 0.83],
+            [-thigh, -thigh * 0.83, -thigh, 0.0],
         ];
         let mut shapes = vec![
             self.curve(start, &curve, Self::flat(fill)),
             self.ellipse(
-                0.0,
-                length,
+                x,
+                y,
                 r * 0.90,
-                r * 0.84,
+                sole * 0.84,
                 Self::flat(fill.mix(sock, pads)),
             ),
         ];
         if fill != sock {
             shapes.push(self.curve(
-                (-r, length - r * 0.27),
+                (x - rear, y - sole * 0.27),
                 &[
-                    curve[1],
                     curve[2],
-                    [r * 0.83, length - r * 0.23, r * 0.72, length - r * 0.17],
-                    [r * 0.37, length + r * 0.18, r * 0.06, length + r * 0.063],
-                    [-r * 0.42, length - r * 0.13, -r, length - r * 0.27],
+                    curve[3],
+                    [
+                        x + toe * 0.83,
+                        y - sole * 0.23,
+                        x + toe * 0.72,
+                        y - sole * 0.17,
+                    ],
+                    [
+                        x + r * 0.37,
+                        y + sole * 0.18,
+                        x + r * 0.06,
+                        y + sole * 0.063,
+                    ],
+                    [x - rear * 0.42, y - sole * 0.13, x - rear, y - sole * 0.27],
                 ],
                 Self::flat(sock),
             ));
@@ -66,20 +108,20 @@ impl Painter<'_> {
         if !far {
             shapes.push(self.arc_line(
                 start,
-                &curve[..1],
+                &curve[..2],
                 self.line(c.outline.fade(0.40), b.outline_width * 0.66),
             ));
         }
         if pads > 0.0 && self.design.species() == PetSpecies::Rabbit {
             let fur = Self::flat(c.body.mix(Color::rgb(0xfff6e5), 0.71).fade(pads));
-            shapes.push(self.ellipse(0.0, length, r * 0.48, r * 0.60, fur));
+            shapes.push(self.ellipse(x, y, r * 0.48, r * 0.60, fur));
         } else if pads > 0.0 {
             let toe = Self::flat(c.paw_pad.fade(pads));
-            shapes.push(self.ellipse(0.0, length + r * 0.23, r * 0.43, r * 0.29, toe));
-            for x in [-0.48f32, 0.0, 0.48] {
+            shapes.push(self.ellipse(x, y + r * 0.23, r * 0.43, r * 0.29, toe));
+            for offset in [-0.48f32, 0.0, 0.48] {
                 shapes.push(self.ellipse(
-                    x * r,
-                    length - r * (0.35 - 0.32 * x.abs()),
+                    x + offset * r,
+                    y - r * (0.35 - 0.32 * offset.abs()),
                     r * 0.16,
                     r * 0.17,
                     toe,

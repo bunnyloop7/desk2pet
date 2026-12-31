@@ -250,9 +250,12 @@ fn walking_running_climbing_keep_feet_planted() {
                     let profile = species.body_profile(size);
                     let stride = profile.stride_for(action);
                     let expected = match (species, action) {
-                        (PetSpecies::Rabbit, ActionKind::Run) => 99.0,
-                        (PetSpecies::Rabbit, ActionKind::Walk) => 55.0,
-                        (_, ActionKind::Run) => 88.0,
+                        (PetSpecies::Cat, ActionKind::Walk) => 84.0,
+                        (PetSpecies::Cat, ActionKind::Run) => 132.0,
+                        (PetSpecies::Dog, ActionKind::Walk) => 62.0,
+                        (PetSpecies::Dog, ActionKind::Run) => 110.0,
+                        (PetSpecies::Rabbit, ActionKind::Walk) => 75.0,
+                        (PetSpecies::Rabbit, ActionKind::Run) => 120.0,
                         _ => 44.0,
                     };
                     assert!((stride - size * expected / 240.0).abs() < 0.0001);

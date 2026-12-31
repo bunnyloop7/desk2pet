@@ -462,3 +462,31 @@ fn a_close_glance_settles_without_a_chase_or_continuous_redraw() {
     sim.run(600);
     assert_eq!(sim.out.overlay.tracking, Default::default());
 }
+
+#[test]
+fn a_cursor_inside_the_follow_band_lets_a_bound_land_before_the_next_chase() {
+    let mut sim = Sim::new(
+        11,
+        PetConfig {
+            species: pet_core::PetSpecies::Rabbit,
+            ..Default::default()
+        },
+    );
+    sim.engine.play(ActionKind::Sit);
+    sim.run(500);
+    engine_wiggle(&mut sim, 2000);
+    assert!(sim.out.interest >= 0.8);
+    // A pointer that keeps moving within reach does not trigger a catch.
+    for i in 0..32 {
+        let p = sim.center();
+        sim.input.cursor = Point::new(p.x + 74.0 + (i % 2) as f32 * 2.0, p.y);
+        sim.tick(16);
+    }
+    assert_eq!(sim.out.action, ActionKind::Stand);
+    assert!(sim.out.blend.is_none());
+    let x = sim.out.position.x;
+    sim.input.cursor = Point::new(sim.center().x + 200.0, sim.center().y);
+    sim.run(190);
+    assert!(sim.out.position.x > x);
+    assert!(sim.out.action.is_stride_locked());
+}

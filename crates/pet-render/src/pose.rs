@@ -7,6 +7,7 @@ use crate::PetLook;
 
 mod anatomy;
 mod coat;
+mod gait;
 mod head;
 use crate::raster::{part_bounds, union_bounds};
 use crate::scene::{PartKind, PartTransform, PetVisualFrame, ShapePrimitive, Style};
@@ -45,7 +46,7 @@ rig! {
         front_far_hx, front_far_hy, front_far_px, front_far_py,
         back_near_hx, back_near_hy, back_near_px, back_near_py,
         back_far_hx, back_far_hy, back_far_px, back_far_py,
-        front_alpha, tail_x, tail_y, puff, curl,
+        front_alpha, travel, tail_x, tail_y, puff, curl,
         eye_open, happy, wide, dizzy, gape, fore_pad, hind_pad, hind_alpha,
         hand_alpha, hand_x, hand_y,
         shadow_alpha, shadow_x, shadow_w,
@@ -183,35 +184,6 @@ fn scruff() -> Rig {
     r
 }
 
-struct Stride {
-    length: f32,
-    lift: f32,
-    front: f32,
-    back: f32,
-}
-
-impl Stride {
-    fn paw(&self, anchor: f32, phase: f32, ground: f32) -> (f32, f32) {
-        let q = phase.rem_euclid(1.0);
-        if q < 0.5 {
-            (anchor + self.length * (0.25 - q), ground)
-        } else {
-            let swing = q - 0.5;
-            (
-                anchor + self.length * (smoothstep(2.0 * swing) - swing - 0.25),
-                ground - self.lift * (TAU * swing).sin().powi(2),
-            )
-        }
-    }
-
-    fn apply(&self, r: &mut Rig, phase: f32) {
-        (r.front_near_px, r.front_near_py) = self.paw(self.front, phase, GROUND);
-        (r.front_far_px, r.front_far_py) = self.paw(self.front - 0.07, phase + 0.5, 0.92);
-        (r.back_near_px, r.back_near_py) = self.paw(self.back, phase + 0.5, GROUND);
-        (r.back_far_px, r.back_far_py) = self.paw(self.back + 0.08, phase, 0.92);
-    }
-}
-
 struct Posing<'a> {
     design: PetLook,
     step: &'a StepOutput,
@@ -230,81 +202,9 @@ impl Posing<'_> {
         };
         let wave = (TAU * phase).sin();
         let bump = (PI * phase).sin().max(0.0);
-        let shape = self.look.stride;
-        let gait = Stride {
-            length: self.profile.stride_for(action) / self.size,
-            lift: shape.walk_lift,
-            front: shape.front_anchor,
-            back: shape.back_anchor,
-        };
         let mut r = standing();
         match action {
-            Walk => {
-                let angle = TAU * phase;
-                let bob = (2.0 * angle).cos();
-                r.yaw = 0.64 + 0.042 * wave;
-                r.torso_y += 0.011 * bob;
-                r.torso_rot += 0.034 * wave;
-                r.head_y += 0.009 * (2.0 * angle - 0.76).cos();
-                r.head_rot += 0.041 * (angle - 0.47).sin();
-                r.tail_y += 0.012 * bob;
-                r.tail_0 += 0.12 * wave;
-                r.tail_1 += 0.14 * (angle - 0.86).sin();
-                r.tail_2 += 0.31 * (angle - 1.68).sin();
-                r.ear_right += 0.065 * (angle - 0.52).sin();
-                r.ear_left -= 0.044 * (angle - 0.78).sin();
-                gait.apply(&mut r, phase);
-            }
-            Run => {
-                r.torso(0.45, 0.716, FRAC_PI_2, 0.93, 1.42);
-                let angle = TAU * phase;
-                let bounce = angle.cos();
-                r.head(
-                    0.642 + 0.008 * wave,
-                    0.557 + 0.018 * (angle - 0.69).cos(),
-                    0.064 + 0.048 * wave,
-                );
-                r.torso_y += 0.018 * bounce;
-                r.torso_sx -= 0.052 * bounce;
-                r.torso_sy += 0.061 * bounce;
-                r.ear_left -= 0.12 * (angle - 0.82).sin();
-                r.ear_right += 0.084 * (angle - 1.11).sin();
-                r.tail(
-                    0.297,
-                    0.655 + 0.025 * bounce,
-                    -2.33 + 0.08 * wave,
-                    -2.32 + 0.16 * (angle - 0.6).sin(),
-                    -1.83 + 0.27 * (angle - 1.4).sin(),
-                );
-                r.ear_flat = 0.3;
-                r.yaw = 0.784;
-                Stride {
-                    lift: shape.run_lift,
-                    front: shape.front_anchor + shape.run_reach,
-                    back: shape.back_anchor - shape.run_reach,
-                    ..gait
-                }
-                .apply(&mut r, phase);
-            }
-            Stalk => {
-                let wiggle = (2.0 * TAU * phase).sin();
-                r.torso(0.45, 0.76, FRAC_PI_2 + 0.03 * wiggle, 0.8, 1.35);
-                r.head(0.642, 0.672 + 0.005 * wiggle, 0.045 + 0.025 * wave);
-                r.yaw = 0.701;
-                r.front_near(0.62, 0.80, 0.0, 0.0);
-                r.front_far(0.56, 0.80, 0.0, 0.0);
-                r.back_near(0.30, 0.76 + 0.02 * wiggle, 0.0, 0.0);
-                r.back_far(0.37, 0.76 - 0.02 * wiggle, 0.0, 0.0);
-                r.tail(
-                    0.28,
-                    0.712,
-                    -2.8,
-                    -2.24 + 0.25 * wave,
-                    -1.54 + 0.34 * (TAU * phase - 0.84).sin(),
-                );
-                (r.wide, r.ear_flat) = (0.8, 0.15);
-                gait.apply(&mut r, phase);
-            }
+            Walk | Run | Stalk => self.gait(&mut r, action, phase),
             Jump => {
                 let y = -0.07 * bump;
                 r.airborne(0.5, 0.6);
@@ -901,6 +801,7 @@ impl Painter<'_> {
             (rig.back_far_px, rig.back_far_py),
             rig.torso_alpha * rig.hind_alpha,
             rig.hind_pad,
+            rig.travel,
         );
         self.leg(
             PartKind::FrontLegFar,
@@ -908,6 +809,7 @@ impl Painter<'_> {
             (rig.front_far_px, rig.front_far_py),
             rig.front_alpha,
             rig.fore_pad * rig.hind_pad,
+            rig.travel,
         );
         self.torso(rig);
         self.leg(
@@ -916,6 +818,7 @@ impl Painter<'_> {
             (rig.back_near_px, rig.back_near_py),
             rig.torso_alpha * rig.hind_alpha,
             rig.hind_pad,
+            rig.travel,
         );
         self.leg(
             PartKind::FrontLegNear,
@@ -923,6 +826,7 @@ impl Painter<'_> {
             (rig.front_near_px, rig.front_near_py),
             rig.front_alpha,
             rig.fore_pad,
+            rig.travel,
         );
         if rig.fore_pad > rig.hind_pad {
             if let Some(paw) = self
@@ -1036,17 +940,22 @@ pub fn build_frame_with_look(
         step.action,
         ActionKind::Walk | ActionKind::Run | ActionKind::Stalk
     );
-    let foot_contact_x = (grounded && blend.is_none() && tracking.turn.is_none()).then(|| {
-        let paw = if step.phase.rem_euclid(1.0) < 0.5 {
-            rig.front_near_px
-        } else {
-            rig.back_near_px
-        };
-        match step.facing {
-            Facing::Right => paw * size,
-            Facing::Left => size - paw * size,
-        }
-    });
+    let foot_contact_x = if grounded && blend.is_none() && tracking.turn.is_none() {
+        [
+            (rig.front_near_px, rig.front_near_py),
+            (rig.front_far_px, rig.front_far_py),
+            (rig.back_near_px, rig.back_near_py),
+            (rig.back_far_px, rig.back_far_py),
+        ]
+        .into_iter()
+        .find(|&(_, y)| y == GROUND)
+        .map(|(x, _)| match facing {
+            Facing::Right => x * size,
+            Facing::Left => size - x * size,
+        })
+    } else {
+        None
+    };
     let mut bounding_box = union_bounds(
         parts
             .iter()

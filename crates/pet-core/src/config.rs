@@ -64,13 +64,18 @@ pub struct BodyProfile {
 impl BodyProfile {
     pub fn stride_for(&self, action: crate::ActionKind) -> f32 {
         use crate::ActionKind::*;
-        let scale = match (self.species, action) {
-            (PetSpecies::Rabbit, Run) => 2.25,
-            (PetSpecies::Rabbit, Walk) => 1.25,
-            (_, Run) => 2.0,
-            _ => 1.0,
+        let distance = match (self.species, action) {
+            (PetSpecies::Cat, Walk) => 84.0,
+            (PetSpecies::Cat, Run) => 132.0,
+            (PetSpecies::Cat, Stalk) => 52.0,
+            (PetSpecies::Dog, Walk) => 62.0,
+            (PetSpecies::Dog, Run) => 110.0,
+            (PetSpecies::Rabbit, Walk) => 75.0,
+            (PetSpecies::Rabbit, Run) => 120.0,
+            (PetSpecies::Rabbit, Stalk) => 48.0,
+            _ => REFERENCE_STRIDE_PX,
         };
-        self.stride_px * scale
+        self.stride_px * (distance / REFERENCE_STRIDE_PX)
     }
 }
 

@@ -293,59 +293,83 @@ fn overlay_micro_motion_changes_only_its_parts() {
     );
 }
 
-fn paw_positions(frame: &PetVisualFrame) -> Vec<f32> {
-    [PartKind::FrontLegNear, PartKind::BackLegNear]
-        .into_iter()
-        .map(|kind| {
-            let p = part(frame, kind);
-            let (mut x, mut y) = (0.0, 0.0);
-            for shape in &p.shapes {
-                if let ShapePrimitive::Ellipse { cx, cy, .. } = shape {
-                    (x, y) = (*cx, *cy);
-                    break;
-                }
-            }
-            p.x + p.rotation_rad.cos() * p.scale_x * x - p.rotation_rad.sin() * p.scale_y * y
-        })
-        .collect()
+// Measure the centers of all four rendered soles, including the far side.
+fn paws(frame: &PetVisualFrame) -> [[f32; 2]; 4] {
+    use PartKind::*;
+    [FrontLegNear, FrontLegFar, BackLegNear, BackLegFar].map(|kind| {
+        let leg = part(frame, kind);
+        leg.shapes
+            .iter()
+            .find_map(|shape| match shape {
+                ShapePrimitive::Ellipse { cx, cy, .. } => Some(leg.apply([*cx, *cy])),
+                _ => None,
+            })
+            .expect("leg has a paw")
+    })
 }
 
 #[test]
 fn walking_feet_stay_planted() {
-    let config = PetConfig::default();
-    for action in [ActionKind::Walk, ActionKind::Run, ActionKind::Stalk] {
-        let stride = if action == ActionKind::Run {
-            88.0
-        } else {
-            44.0
+    use pet_core::PetSpecies::*;
+    use pet_render::{build_frame_with_look, PetLook};
+    for design in PetLook::ALL {
+        let cfg = PetConfig {
+            species: design.species(),
+            ..Default::default()
         };
-        assert_eq!(
-            stride,
-            config
-                .species
-                .body_profile(config.size_px)
-                .stride_for(action)
-        );
-        for facing in [Facing::Right, Facing::Left] {
-            let ahead = if facing == Facing::Right { 1.0 } else { -1.0 };
-            let mut halves = [Vec::new(), Vec::new()];
-            for i in 0..100 {
-                let phase = i as f32 / 100.0;
-                let mut out = step(action, phase);
-                out.facing = facing;
-                let built = frame(&out);
-                let contact = built.foot_contact_x.expect("contact");
-                let half = usize::from(phase >= 0.5);
-                assert!((paw_positions(&built)[half] - contact).abs() <= 2.0);
-                halves[half].push((phase * stride, phase, contact * ahead));
+        let appearance = CatAppearance::default();
+        let mut strikes = Vec::new();
+        let mut previous = [false; 4];
+        let mut airborne = Vec::new();
+        let mut head = (f32::MAX, f32::MIN);
+        for i in -1..100 {
+            let phase = (i as f32 / 100.0).rem_euclid(1.0);
+            let built = build_frame_with_look(
+                &step(ActionKind::Walk, phase),
+                &cfg,
+                &appearance,
+                Some(design),
+            );
+            let feet = paws(&built);
+            let down = feet.map(|[_, y]| (y - 0.92 * cfg.size_px).abs() < 0.001);
+            if i >= 0 {
+                for j in 0..4 {
+                    if down[j] && !previous[j] {
+                        strikes.push((i, j));
+                    }
+                }
+                if !down.iter().any(|&v| v) {
+                    airborne.push(i);
+                }
+                let y = part(&built, PartKind::Head).y;
+                head.0 = head.0.min(y);
+                head.1 = head.1.max(y);
+                if cfg.species == Rabbit {
+                    assert_eq!(down[2], down[3], "hind feet must push off together");
+                    if i == 42 {
+                        assert!(
+                            feet.iter().all(|p| p[1] < 0.85 * cfg.size_px),
+                            "{design:?} {feet:?}"
+                        );
+                    }
+                }
             }
-            for samples in &halves {
-                let anchors: Vec<f32> = samples.iter().map(|s| s.0 + s.2).collect();
-                let low = anchors.iter().copied().fold(f32::MAX, f32::min);
-                let high = anchors.iter().copied().fold(f32::MIN, f32::max);
-                assert!(high - low <= 2.0, "{action:?} {}", high - low);
-                let pairs: Vec<_> = samples.iter().map(|s| (s.0, s.1)).collect();
-                assert!(foot_slide_error_px(&pairs, stride) <= 2.0);
+            previous = down;
+        }
+        let vertical = (head.1 - head.0) / cfg.size_px;
+        match cfg.species {
+            Cat => {
+                assert_eq!(strikes, [(0, 0), (24, 3), (50, 1), (74, 2)]);
+                assert!(airborne.is_empty() && vertical < 0.018);
+            }
+            Dog => {
+                assert_eq!(strikes, [(0, 0), (0, 3), (50, 1), (50, 2)]);
+                assert!(airborne.is_empty() && (0.03..0.06).contains(&vertical));
+            }
+            Rabbit => {
+                assert_eq!(strikes, [(60, 0), (64, 1), (87, 2), (87, 3)]);
+                assert_eq!(airborne, (27..60).collect::<Vec<_>>());
+                assert!(vertical > 0.12);
             }
         }
     }
@@ -683,36 +707,60 @@ fn foot_contacts_match_each_species_stride_on_both_sides() {
     let appearance = CatAppearance::default();
     let mut worst = 0.0_f32;
     for design in PetLook::ALL {
-        for size_px in [160.0, 240.0, 320.0] {
+        for size_px in [64.0, 96.0, 128.0, 160.0, 240.0, 320.0] {
             let config = PetConfig {
                 species: design.species(),
                 size_px,
                 ..Default::default()
             };
-            let body = config.species.body_profile(size_px);
             for kind in [ActionKind::Walk, ActionKind::Run, ActionKind::Stalk] {
+                let stride = config.species.body_profile(size_px).stride_for(kind);
                 for direction in [-1.0, 1.0] {
-                    for half in 0..2 {
-                        let mut anchors = Vec::new();
-                        for n in 0..30 {
-                            let phase = (n + half * 30) as f32 / 60.0;
-                            let mut out = step(kind, phase);
-                            out.facing = if direction > 0.0 {
-                                Facing::Right
-                            } else {
-                                Facing::Left
-                            };
-                            let built =
-                                build_frame_with_look(&out, &config, &appearance, Some(design));
-                            let planted = paw_positions(&built)[half];
-                            assert!((planted - built.foot_contact_x.unwrap()).abs() < 0.001);
-                            anchors.push(planted + phase * body.stride_for(kind) * direction);
+                    let mut pins = [None::<f32>; 4];
+                    let mut contacts = [0; 4];
+                    let mut samples = Vec::new();
+                    // Two complete cycles also catch slip through the phase wrap.
+                    for n in 0..200 {
+                        let phase = (n % 100) as f32 / 100.0;
+                        let distance = n as f32 * stride / 100.0;
+                        let mut out = step(kind, phase);
+                        out.facing = if direction > 0.0 {
+                            Facing::Right
+                        } else {
+                            Facing::Left
+                        };
+                        let built = build_frame_with_look(&out, &config, &appearance, Some(design));
+                        let mut reported = false;
+                        let mut grounded = false;
+                        for (j, [x, y]) in paws(&built).into_iter().enumerate() {
+                            if (y - 0.92 * size_px).abs() > 0.0001 {
+                                pins[j] = None;
+                                continue;
+                            }
+                            contacts[j] += 1;
+                            grounded = true;
+                            reported |= built.foot_contact_x.is_some_and(|p| (p - x).abs() < 0.001);
+                            let world = x + direction * distance;
+                            let drift = (world - *pins[j].get_or_insert(world)).abs();
+                            worst = worst.max(drift);
+                            assert!(
+                                drift <= 2.0,
+                                "{design:?} {kind:?} {size_px} {j} {phase} {drift}"
+                            );
                         }
-                        let delta = anchors.iter().copied().fold(f32::MIN, f32::max)
-                            - anchors.iter().copied().fold(f32::MAX, f32::min);
-                        worst = worst.max(delta);
-                        assert!(delta <= 2.0, "{design:?} {kind:?} {size_px} {half} {delta}");
+                        assert_eq!(reported, grounded, "{design:?} {kind:?} {phase}");
+                        assert_eq!(
+                            built.foot_contact_x.is_some(),
+                            grounded,
+                            "{design:?} {kind:?} {phase}"
+                        );
+                        samples.push((distance, phase));
                     }
+                    assert!(
+                        contacts.iter().all(|&c| (70..=144).contains(&c)),
+                        "{design:?} {kind:?} {contacts:?}"
+                    );
+                    assert!(foot_slide_error_px(&samples, stride) <= 2.0);
                 }
             }
         }
