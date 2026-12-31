@@ -24,7 +24,7 @@ use crate::physics::{
 };
 use crate::windows::{
     build_perch_surfaces, score_surfaces, PerchConfig, PerchSurface, SurfaceKind, WindowSnapshot,
-    MIN_PERCH_HEIGHT,
+    MIN_PERCH_HEIGHT, MIN_PERCH_WIDTH,
 };
 
 pub const FRAME_MS: u64 = 16;
@@ -499,10 +499,31 @@ impl PetEngine {
     }
 
     pub fn set_config(&mut self, config: PetConfig) {
+        let geometry_changed = self.config.size_px != config.size_px
+            || self.config.pinned_display_id != config.pinned_display_id;
         self.profile = config.species.body_profile(config.size_px);
         self.config = config;
-        if self.hold.is_none() && self.motion.is_none() && self.perch.is_none() {
-            self.position = self.clamp(self.position);
+        if !geometry_changed {
+            return;
+        }
+        self.surfaces.clear();
+        self.press = None;
+        if self.hold.take().is_some() {
+            self.requests.push(ShellRequest::ClearStuckHold);
+        }
+        if self.motion.is_none() && !self.hidden {
+            if let Some(perch) = &self.perch {
+                if let Some((position, loaf)) = self.fit_perch(perch.bounds, self.position.x) {
+                    self.position = position;
+                    self.rest_on_edge(loaf);
+                    return;
+                }
+            }
+        }
+        self.detach();
+        self.position = self.clamp(self.position);
+        if !self.hidden {
+            self.force(vec![Self::stand(1_000)]);
         }
     }
 
@@ -513,21 +534,17 @@ impl PetEngine {
     }
 
     pub fn perch_on(&mut self, window: &WindowSnapshot) {
-        let half = self.config.size_px / 2.0;
         let bounds = window.bounds;
-        let low = bounds.left() + half;
-        let x = self.position.x.clamp(low, (bounds.right() - half).max(low));
-        self.position = Point::new(x, bounds.top());
+        let Some((seat, loaf)) = self.fit_perch(bounds, self.position.x) else {
+            return;
+        };
+        self.position = seat;
         self.attach(Perch {
             window_id: window.id,
             bounds,
             owner: window.owner_name.clone(),
         });
-        self.force(vec![Step::still(
-            ActionKind::Sit,
-            InterruptPriority::Autonomous,
-            10_000,
-        )]);
+        self.rest_on_edge(loaf);
     }
 
     pub fn play(&mut self, action: ActionKind) -> bool {
@@ -1087,6 +1104,13 @@ impl PetEngine {
         self.stats.after(self.action);
         self.motion = None;
         self.following = false;
+        if let Some(perch) = &self.perch {
+            if let Some((seat, true)) = self.fit_perch(perch.bounds, self.position.x) {
+                self.position = seat;
+                self.rest_on_edge(true);
+                return;
+            }
+        }
         if let Some(mut step) = self.queue.pop_front() {
             if let Some(to) = step.to {
                 if step.action == ActionKind::Run && step.duration_ms == 0 {
@@ -1127,8 +1151,8 @@ impl PetEngine {
         let area = self.area_at(self.position);
         let (low, high) = match &self.perch {
             Some(perch) => (
-                perch.bounds.left() + half / 2.0,
-                perch.bounds.right() - half / 2.0,
+                (perch.bounds.left() + half / 2.0).max(area.left() + half),
+                (perch.bounds.right() - half / 2.0).min(area.right() - half),
             ),
             None => (area.left() + half, area.right() - half),
         };
@@ -1756,16 +1780,24 @@ impl PetEngine {
         else {
             return;
         };
-        let to = self.clamp(best.surface.nearest_point(self.position));
+        let window = windows
+            .iter()
+            .find(|w| Some(w.id) == best.surface.window_id);
+        let point = best.surface.nearest_point(self.position);
+        let to = if let Some(window) = window {
+            let Some((seat, _)) = self.fit_perch(window.bounds, point.x) else {
+                return;
+            };
+            seat
+        } else {
+            self.clamp(point)
+        };
         let duration = ((self.position.distance_to(to) / 700.0 * 1000.0) as u64).clamp(350, 1_200);
         let steps = self.jump_steps(to, duration);
         if !self.affordable(&steps) {
             return;
         }
         self.detach();
-        let window = windows
-            .iter()
-            .find(|w| Some(w.id) == best.surface.window_id);
         if let Some(window) = window {
             self.attach(Perch {
                 window_id: window.id,
@@ -1776,11 +1808,55 @@ impl PetEngine {
         self.force(steps);
     }
 
+    fn fit_perch(&self, bounds: Rect, x: f32) -> Option<(Point, bool)> {
+        let size = self.config.size_px;
+        let config = PerchConfig::new(size, size * 0.8, size * 0.5, self.config.convention);
+        if bounds.width < MIN_PERCH_WIDTH || bounds.height < MIN_PERCH_HEIGHT {
+            return None;
+        }
+        self.allowed_displays()
+            .iter()
+            .filter_map(|display| {
+                let area = display.work_area;
+                let headroom = bounds.top() - area.top();
+                let left = bounds.left().max(area.left());
+                let right = bounds.right().min(area.right());
+                if right - left < config.min_span_px
+                    || headroom < config.pet_loaf_height
+                    || bounds.top() >= area.bottom()
+                {
+                    return None;
+                }
+                let low = (left + size * 0.25).max(area.left() + size * 0.5);
+                let high = (right - size * 0.25).min(area.right() - size * 0.5);
+                if low > high {
+                    return None;
+                }
+                Some((
+                    Point::new(x.clamp(low, high), bounds.top()),
+                    headroom < config.pet_standing_height,
+                ))
+            })
+            .min_by(|(a, _), (b, _)| (a.x - x).abs().total_cmp(&(b.x - x).abs()))
+    }
+
+    fn rest_on_edge(&mut self, loaf: bool) {
+        let action = if loaf {
+            ActionKind::Loaf
+        } else {
+            ActionKind::Sit
+        };
+        self.force(vec![Step::still(
+            action,
+            InterruptPriority::Autonomous,
+            10_000,
+        )]);
+    }
+
     fn apply_window_event(&mut self, event: TrackedWindowEvent) {
         let Some(mut perch) = self.perch.clone() else {
             return;
         };
-        let size = self.config.size_px;
         let startle = Step::still(ActionKind::Startle, InterruptPriority::FallStartle, 600);
         match event {
             TrackedWindowEvent::Moved { dx, dy, speed_px_s } => {
@@ -1806,35 +1882,34 @@ impl PetEngine {
                 }
                 perch.bounds.x += dx;
                 perch.bounds.y += dy;
-                self.position.x += dx;
-                self.position.y += dy;
-                if let Some(motion) = self.motion.as_mut() {
-                    motion.from.x += dx;
-                    motion.from.y += dy;
-                    motion.to.x += dx;
-                    motion.to.y += dy;
-                }
-                let headroom = perch.bounds.top() - self.area_at(self.position).top();
-                self.perch = Some(perch);
-                if headroom < size * 0.5 {
+                let target = self.motion.map_or(self.position, |motion| motion.to);
+                let Some((seat, loaf)) = self.fit_perch(perch.bounds, target.x + dx) else {
+                    self.position = self.clamp(self.position);
                     self.drop_from_window(Vec::new(), ActionKind::Land);
+                    return;
+                };
+                self.perch = Some(perch);
+                if let Some(motion) = self.motion.as_mut() {
+                    motion.to = seat;
+                } else {
+                    self.position = seat;
+                    if loaf && self.action != ActionKind::Loaf {
+                        self.rest_on_edge(true);
+                    }
                 }
             }
             TrackedWindowEvent::Resized(bounds) => {
-                if bounds.width < size * 0.6 || bounds.height < MIN_PERCH_HEIGHT {
+                let Some((seat, loaf)) = self.fit_perch(bounds, self.position.x) else {
+                    self.position = self.clamp(self.position);
                     self.drop_from_window(Vec::new(), ActionKind::Land);
                     return;
-                }
+                };
                 perch.bounds = bounds;
-                let inset = size / 4.0;
-                self.position = Point::new(
-                    self.position
-                        .x
-                        .clamp(bounds.left() + inset, bounds.right() - inset),
-                    bounds.top(),
-                );
-                self.motion = None;
+                self.position = seat;
                 self.perch = Some(perch);
+                if self.motion.is_some() || (loaf && self.action != ActionKind::Loaf) {
+                    self.rest_on_edge(loaf);
+                }
             }
             TrackedWindowEvent::Minimized | TrackedWindowEvent::Closed => {
                 self.drop_from_window(vec![startle], ActionKind::Land);

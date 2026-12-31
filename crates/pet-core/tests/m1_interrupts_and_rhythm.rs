@@ -663,3 +663,81 @@ fn fullscreen_hides_and_polls() {
     assert!(sim.out.visible);
     assert!(sim.out.requests.contains(&ShellRequest::StopFullscreenPoll));
 }
+
+#[test]
+fn changing_the_pinned_monitor_cancels_the_old_path_and_perch() {
+    for moving in [false, true] {
+        let side = common::display(
+            "side",
+            Rect::new(1500., 0., 900., 800.),
+            Rect::new(1500., 0., 900., 760.),
+        );
+        let mut sim = Sim::new(17, PetConfig::default());
+        sim.input.displays_changed = Some(vec![main_display(), side]);
+        sim.tick(16);
+        if moving {
+            assert!(sim.engine.play(ActionKind::Walk));
+        } else {
+            sim.engine.perch_on(&window(5, 0, WINDOW));
+        }
+        sim.tick(100);
+        sim.engine.set_config(PetConfig {
+            pinned_display_id: Some("side".into()),
+            ..PetConfig::default()
+        });
+        sim.tick(16);
+        assert_eq!(sim.out.display_id, "side");
+        if !moving {
+            assert!(sim.out.requests.contains(&ShellRequest::UnwatchWindow));
+        }
+        for _ in 0..200 {
+            sim.tick(16);
+            assert!((1620.0..=2280.0).contains(&sim.out.position.x));
+        }
+    }
+}
+
+#[test]
+fn moving_or_resizing_the_perch_out_of_view_does_not_take_the_pet_with_it() {
+    for event in [
+        TrackedWindowEvent::Moved {
+            dx: -2000.0,
+            dy: 0.0,
+            speed_px_s: 500.0,
+        },
+        TrackedWindowEvent::Resized(Rect::new(10., 35., 800., 400.)),
+        TrackedWindowEvent::Resized(Rect::new(1490., 500., 400., 400.)),
+    ] {
+        let mut sim = perched(WINDOW);
+        sim.input.window_events.push(event);
+        sim.tick(16);
+        assert!(
+            sim.out.requests.contains(&ShellRequest::UnwatchWindow),
+            "{event:?}"
+        );
+        assert!((120.0..=1380.0).contains(&sim.out.position.x));
+        assert!((270.0..=950.0).contains(&sim.out.position.y));
+    }
+}
+
+#[test]
+fn low_perches_require_a_loaf_and_recheck_after_growing() {
+    let mut sim = perched(WINDOW);
+    sim.input
+        .window_events
+        .push(TrackedWindowEvent::Resized(Rect::new(
+            300., 170., 600., 400.,
+        )));
+    sim.tick(16);
+    assert_eq!(sim.out.position.y, 170.0);
+    assert_eq!(sim.out.action, ActionKind::Loaf);
+    sim.run(22_000);
+    assert_eq!(sim.out.action, ActionKind::Loaf);
+    sim.engine.set_config(PetConfig {
+        size_px: 320.,
+        ..PetConfig::default()
+    });
+    sim.tick(16);
+    assert!(sim.out.requests.contains(&ShellRequest::UnwatchWindow));
+    assert!(sim.out.position.y >= 350.0);
+}
