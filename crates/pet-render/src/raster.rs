@@ -164,40 +164,71 @@ pub(crate) fn union_bounds(bounds: impl Iterator<Item = Rect>) -> Rect {
         .unwrap_or_default()
 }
 
+#[derive(Clone, Copy)]
+struct Edge {
+    a: [f32; 2],
+    b: [f32; 2],
+}
+
+impl Edge {
+    fn top(&self) -> f32 {
+        self.a[1].min(self.b[1])
+    }
+    fn bottom(&self) -> f32 {
+        self.a[1].max(self.b[1])
+    }
+}
+
 struct Canvas {
     width: usize,
     height: usize,
     pixels: Vec<[f32; 4]>,
     row: Vec<f32>,
     crossings: Vec<(f32, i32)>,
+    edges: Vec<Edge>,
+    active: Vec<Edge>,
 }
 
 impl Canvas {
     fn fill(&mut self, contours: &[Contour], color: Color) {
-        let (mut top, mut bottom) = (f32::MAX, f32::MIN);
-        for point in contours.iter().flatten() {
-            top = top.min(point[1]);
-            bottom = bottom.max(point[1]);
-        }
-        if top > bottom || color.a <= 0.0 {
+        if color.a <= 0.0 {
             return;
         }
-        let first = top.floor().max(0.0) as usize;
-        let last = (bottom.ceil().max(0.0) as usize).min(self.height);
+        self.edges.clear();
+        self.active.clear();
+        let mut bottom = 0.0_f32;
+        for contour in contours {
+            let Some(mut a) = contour.last().copied() else {
+                continue;
+            };
+            for &b in contour {
+                if a[1] != b[1] {
+                    let edge = Edge { a, b };
+                    bottom = bottom.max(edge.bottom());
+                    self.edges.push(edge);
+                }
+                a = b;
+            }
+        }
+        self.edges
+            .sort_unstable_by(|a, b| a.top().total_cmp(&b.top()));
+        let mut pending = self.edges.iter().peekable();
+        let Some(start) = pending.peek() else { return };
+        let first = start.top().floor().max(0.0) as usize;
+        let last = (bottom.ceil() as usize).min(self.height);
         for y in first..last {
             self.row.fill(0.0);
             let (mut left, mut right) = (self.width, 0);
             for sub in 0..SUBROWS {
                 let line = y as f32 + (sub as f32 + 0.5) / SUBROWS as f32;
                 self.crossings.clear();
-                for contour in contours {
-                    for (i, a) in contour.iter().enumerate() {
-                        let b = contour[(i + 1) % contour.len()];
-                        if (a[1] <= line) != (b[1] <= line) {
-                            let x = a[0] + (line - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
-                            self.crossings.push((x, if b[1] > a[1] { 1 } else { -1 }));
-                        }
-                    }
+                while let Some(edge) = pending.next_if(|edge| edge.top() <= line) {
+                    self.active.push(*edge);
+                }
+                self.active.retain(|edge| edge.bottom() > line);
+                for &Edge { a, b } in &self.active {
+                    let x = a[0] + (line - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
+                    self.crossings.push((x, if b[1] > a[1] { 1 } else { -1 }));
                 }
                 self.crossings.sort_by(|a, b| a.0.total_cmp(&b.0));
                 let mut winding = 0;
@@ -259,6 +290,8 @@ pub fn rasterize_frame(frame: &PetVisualFrame, width: u32, height: u32) -> RgbaB
         pixels: vec![[0.0; 4]; width as usize * height as usize],
         row: vec![0.0; width as usize],
         crossings: Vec::new(),
+        edges: Vec::new(),
+        active: Vec::new(),
     };
     for part in &frame.parts {
         let spread = (part.scale_x * part.scale_y).abs().sqrt();
@@ -375,5 +408,43 @@ impl FrameBudgetTracker {
             sprite_bytes,
             bytes,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn active_edges_handle_clipping_winding_and_subrow_boundaries() {
+        let mut canvas = Canvas {
+            width: 4,
+            height: 4,
+            pixels: vec![[0.0; 4]; 16],
+            row: vec![0.0; 4],
+            crossings: Vec::new(),
+            edges: Vec::new(),
+            active: Vec::new(),
+        };
+        let color = Color {
+            r: 10,
+            g: 20,
+            b: 30,
+            a: 1.0,
+        };
+        let outer = vec![[-1.0, -5.0], [5.0, -5.0], [5.0, 3.125], [-1.0, 3.125]];
+        let hole = vec![[1.0, 1.125], [1.0, 2.125], [3.0, 2.125], [3.0, 1.125]];
+        canvas.fill(&[outer, hole, vec![], vec![[2.0, 2.0]]], color);
+        let alphas = |c: &Canvas| c.pixels.iter().map(|pixel| pixel[3]).collect::<Vec<_>>();
+        assert_eq!(
+            alphas(&canvas),
+            [1., 1., 1., 1., 1., 0., 0., 1., 1., 1., 1., 1., 0., 0., 0., 0.,]
+        );
+        canvas.fill(
+            &[vec![[1.5, 1.0], [3.0, 1.0], [3.0, 2.0], [1.5, 2.0]]],
+            color,
+        );
+        assert_eq!(&alphas(&canvas)[4..8], &[1., 0.5, 1., 1.]);
+        assert_eq!(&alphas(&canvas)[12..], &[0.; 4]);
     }
 }
