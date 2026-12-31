@@ -1,5 +1,7 @@
 use pet_core::{ActivityRange, Liveliness, PlatformConvention};
 
+use pet_render::PetLook;
+
 use crate::backend::{HidePreset, MenuAction};
 use crate::i18n::{text, Message};
 use crate::store::{AppSettings, Locale, HIDE_UNTIL_SUMMONED};
@@ -67,6 +69,32 @@ fn hide_menu(locale: Locale) -> MenuItem {
             })
             .collect(),
     )
+}
+
+fn pet_menu(settings: &AppSettings) -> MenuItem {
+    let selected = PetLook::resolve(settings.pet.species, settings.look);
+    let choices = PetLook::ALL
+        .into_iter()
+        .map(|look| {
+            let name = match look {
+                PetLook::Ink => Message::PetInk,
+                PetLook::Ginger => Message::PetGinger,
+                PetLook::Calico => Message::PetCalico,
+                PetLook::Beagle => Message::PetBeagle,
+                PetLook::Corgi => Message::PetCorgi,
+                PetLook::Dachshund => Message::PetDachshund,
+                PetLook::Snow => Message::PetSnow,
+                PetLook::Lop => Message::PetLop,
+                PetLook::Dutch => Message::PetDutch,
+            };
+            MenuItem::choice(
+                text(settings.locale, name),
+                MenuAction::SetLook(look),
+                look == selected,
+            )
+        })
+        .collect();
+    MenuItem::submenu(text(settings.locale, Message::ChoosePet), choices)
 }
 
 fn language_menu(current: Locale) -> MenuItem {
@@ -159,6 +187,7 @@ pub fn build_tray_menu(
         MenuItem::action(label(Message::SummonPet), MenuAction::SummonPet),
         hide_menu(locale),
         MenuItem::action(label(Message::PutToSleep), MenuAction::Sleep),
+        pet_menu(settings),
         MenuItem::submenu(
             label(Message::ActivityRange),
             ranges
@@ -227,6 +256,7 @@ pub fn build_pet_context_menu(settings: &AppSettings, perched_app: Option<&str>)
         item(Message::ComeHere, MenuAction::ComeHere),
         item(Message::Sit, MenuAction::Sit),
         item(Message::Sleep, MenuAction::Sleep),
+        pet_menu(settings),
         hide_menu(locale),
     ];
     if let Some(app) = perched_app {

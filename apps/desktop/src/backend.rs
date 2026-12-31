@@ -67,6 +67,7 @@ pub enum MenuAction {
     Sit,
     Sleep,
     TimedHide(HidePreset),
+    SetLook(pet_render::PetLook),
     SetActivityRange(ActivityRange),
     SetLiveliness(Liveliness),
     PinDisplay(Option<String>),

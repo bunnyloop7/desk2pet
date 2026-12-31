@@ -657,6 +657,13 @@ fn reaches_the_host(platform: PlatformConvention, action: MenuAction) {
             let until = preset.duration_ms().map_or(u64::MAX, |ms| now + ms);
             assert_eq!(stored.timed_hide_until_unix_ms, Some(until));
         }
+        MenuAction::SetLook(look) => {
+            assert_eq!(stored.pet.species, look.species());
+            assert_eq!(
+                pet_render::PetLook::resolve(stored.pet.species, stored.look),
+                look
+            );
+        }
         MenuAction::SetActivityRange(range) => assert_eq!(stored.pet.activity_range, range),
         MenuAction::SetLiveliness(level) => assert_eq!(stored.pet.liveliness, level),
         MenuAction::PinDisplay(id) => assert_eq!(stored.pet.pinned_display_id, id),
@@ -1118,12 +1125,14 @@ fn resting_pose_survives_cursor_polls_but_not_resize_or_hiding() {
     let mut rig = Rig::start(&dir, mock(MAC));
     rig.tick(16);
     let expected = rig.host.backend().last_frame.clone().unwrap();
-    let phase = output(&rig).phase;
+    let before = rig.mono_ms;
     for _ in 0..10 {
         rig.tick(16);
+        assert_eq!(output(&rig).phase, 0.0);
+        assert!(!output(&rig).overlay.active);
         assert_eq!(rig.host.backend().last_frame.as_ref(), Some(&expected));
     }
-    assert_ne!(phase, output(&rig).phase);
+    assert_eq!(rig.mono_ms - before, 160);
     rig.menu(MenuAction::SetSize(320));
     assert_eq!(
         rig.host.backend().last_frame.as_ref().unwrap().size_px,
@@ -1193,5 +1202,99 @@ fn summon_and_monitor_changes_recheck_cached_windows_once_per_batch() {
         rig.tick(16);
         rig.run(2100);
         assert_eq!(rig.host.backend().invalidations, 3);
+    }
+}
+
+#[test]
+fn pets_change_at_rest_persist_and_respect_hiding() {
+    use pet_render::PetLook;
+    for platform in [MAC, WINDOWS] {
+        let dir = TempDir::new("choose-pet");
+        let mut rig = Rig::start(&dir, mock(platform));
+        rig.tick(16);
+        rig.menu(MenuAction::OpenSettings);
+        rig.menu(MenuAction::Sleep);
+        rig.run(3_000);
+        assert!(output(&rig).asleep);
+        let seed = rig.host.settings().pet_seed;
+        let mut prior = None;
+        for look in PetLook::ALL {
+            let action = MenuAction::SetLook(look);
+            let controls = rig.host.backend().form.as_ref().unwrap();
+            let (row, choice) = controls
+                .rows
+                .iter()
+                .enumerate()
+                .find_map(|(i, row)| {
+                    row.choices
+                        .iter()
+                        .position(|item| item.action.as_ref() == Some(&action))
+                        .map(|j| (i, j))
+                })
+                .unwrap();
+            assert_eq!(controls.action(row, choice), Some(action.clone()));
+            let invalidations = rig.host.backend().invalidations;
+            rig.menu(action.clone());
+            assert_eq!(rig.host.engine_config().species, look.species());
+            assert_eq!(rig.host.settings().pet_seed, seed);
+            assert!(output(&rig).asleep);
+            let backend = rig.host.backend();
+            if let Some(prev) = prior {
+                assert_eq!(backend.invalidations, invalidations + 1);
+                assert_ne!(backend.last_frame.as_ref().unwrap(), &prev);
+            }
+            prior = backend.last_frame.clone();
+            assert_eq!(backend.form.as_ref().unwrap().rows[row].selected, choice);
+            for menu in [rig.host.context_menu(), rig.host.tray_menu(rig.clock())] {
+                let checked = flatten(&menu)
+                    .into_iter()
+                    .filter(|it| it.checked && matches!(it.action, Some(MenuAction::SetLook(_))))
+                    .collect::<Vec<_>>();
+                assert_eq!(checked.len(), 1);
+                assert_eq!(checked[0].action.as_ref(), Some(&action));
+            }
+        }
+        rig.menu(MenuAction::TimedHide(HidePreset::UntilSummoned));
+        assert!(!rig.menu(MenuAction::SetLook(PetLook::Corgi)).visible);
+        assert!(rig.host.backend().last_frame.is_none());
+        rig.host.shutdown().unwrap();
+        let mut restored = Rig::start(&dir, mock(platform));
+        assert_eq!(restored.host.settings().look, Some(PetLook::Corgi));
+        assert_eq!(restored.host.settings().pet_seed, seed);
+        assert!(!restored.tick(16).visible);
+        assert!(restored.menu(MenuAction::SummonPet).visible);
+        assert_eq!(
+            restored.host.engine_config().species,
+            pet_core::PetSpecies::Dog
+        );
+    }
+}
+
+#[test]
+fn missing_or_unknown_look_keeps_other_settings() {
+    use pet_core::PetSpecies;
+    use pet_render::PetLook;
+    for platform in [MAC, WINDOWS] {
+        let dir = TempDir::new("old-look");
+        let store = SettingsStore::new(dir.paths(), platform);
+        let mut prefs = AppSettings::for_platform(platform);
+        prefs.pet.species = PetSpecies::Rabbit;
+        prefs.pet.size_px = 320.0;
+        prefs.locale = Locale::En;
+        store.save(&prefs).unwrap();
+        assert_eq!(store.load().0, prefs);
+        let mut json = serde_json::to_value(&prefs).unwrap();
+        assert!(json.get("look").is_none());
+        for unknown in ["later", "calico"] {
+            json["look"] = unknown.into();
+            fs::write(dir.paths().settings(), json.to_string()).unwrap();
+            let (settings, origin) = store.load();
+            assert_eq!(origin, pet_desktop::store::LoadOrigin::Primary);
+            assert_eq!(settings, prefs);
+            assert_eq!(
+                PetLook::resolve(settings.pet.species, settings.look),
+                PetLook::Snow
+            );
+        }
     }
 }

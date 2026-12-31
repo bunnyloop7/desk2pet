@@ -72,7 +72,8 @@ impl SettingsForm {
             let fallback = match first {
                 MenuAction::SetSize(_) => format!("{} px", settings.pet.size_px),
                 MenuAction::PinDisplay(_) => label(Message::Disconnected).into(),
-                MenuAction::SetActivityRange(_)
+                MenuAction::SetLook(_)
+                | MenuAction::SetActivityRange(_)
                 | MenuAction::SetLiveliness(_)
                 | MenuAction::Locale(_) => String::new(),
                 _ => continue,

@@ -2,6 +2,7 @@ use std::fs;
 use std::io;
 
 use pet_core::{PetConfig, PlatformConvention};
+use pet_render::PetLook;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -27,6 +28,8 @@ pub struct AppSettings {
     pub schema_version: u32,
     pub locale: Locale,
     pub pet: PetConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<PetLook>,
     pub pet_seed: u64,
     pub timed_hide_until_unix_ms: Option<u64>,
     pub launch_at_login: bool,
@@ -51,6 +54,7 @@ impl AppSettings {
                 convention: platform,
                 ..PetConfig::default()
             },
+            look: None,
             pet_seed: 0,
             timed_hide_until_unix_ms: None,
             launch_at_login: false,
@@ -78,16 +82,21 @@ pub enum LoadOrigin {
 }
 
 fn parse(bytes: &[u8], platform: PlatformConvention) -> Option<AppSettings> {
-    let Value::Object(stored) = serde_json::from_slice(bytes).ok()? else {
+    let Value::Object(mut stored) = serde_json::from_slice(bytes).ok()? else {
         return None;
     };
     if stored.get("schema_version")?.as_u64()? != u64::from(SCHEMA_VERSION) {
         return None;
     }
+    // An unknown cosmetic preset must not discard the user's other preferences.
+    let look = stored
+        .remove("look")
+        .and_then(|v| serde_json::from_value::<PetLook>(v).ok());
     let mut merged = serde_json::to_value(AppSettings::for_platform(platform)).ok()?;
     merged.as_object_mut()?.extend(stored);
     let mut settings: AppSettings = serde_json::from_value(merged).ok()?;
     settings.pet.convention = platform;
+    settings.look = look.filter(|v| v.species() == settings.pet.species);
     (MIN_SIZE_PX..=MAX_SIZE_PX)
         .contains(&settings.pet.size_px)
         .then_some(settings)

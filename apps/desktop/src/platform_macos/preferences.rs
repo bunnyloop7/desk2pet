@@ -108,7 +108,7 @@ impl Preferences {
             }
             let mut responder = null_mut();
             for (i, row) in form.rows.iter().enumerate() {
-                let top = 78.0 + i as f64 * 37.0;
+                let top = 78.0 + i as f64 * 33.5;
                 label(view, rect(26.0, top + 4.0, 171.0, 22.0), &row.label, false);
                 let popup = msg!(msg!(class(c"NSPopUpButton"), c"alloc"; Id),
                     c"initWithFrame:pullsDown:", rect(197.0, top, 239.0, 26.0) => CgRect, false => bool; Id);

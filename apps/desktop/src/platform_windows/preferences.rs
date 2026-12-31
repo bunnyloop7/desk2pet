@@ -206,7 +206,7 @@ impl Preferences {
         let button = control(14, "BUTTON", WS_TABSTOP, [294, 12, 162, 30]);
         SetWindowTextW(button, wide(form.guide_label).as_ptr());
         for (i, row) in form.rows.iter().enumerate() {
-            let y = 54 + 38 * i as i32;
+            let y = 54 + 34 * i as i32;
             label(20 + i, [24, y + 3, 174, 23], &row.label);
             let combo = control(
                 FIRST_CHOICE + i,

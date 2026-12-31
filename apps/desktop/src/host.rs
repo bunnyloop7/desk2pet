@@ -8,7 +8,7 @@ use pet_core::{
     DisplayInfo, FullscreenSignal, InputEvent, PetCommand, PetConfig, PetEngine, PetInput,
     PlatformConvention, Point, Rect, ShellRequest, TrackedWindowEvent, WindowSnapshot, FRAME_MS,
 };
-use pet_render::{build_frame, CatAppearance, PetVisualFrame};
+use pet_render::{build_frame_with_look, PetAppearance, PetVisualFrame};
 
 use crate::backend::{
     CursorSample, HotkeyId, MenuAction, PlatformBackend, PlatformEnvironment, PlatformEvent,
@@ -131,7 +131,7 @@ struct Gathered {
 pub struct DesktopHost<B: PlatformBackend> {
     backend: B,
     engine: PetEngine,
-    appearance: CatAppearance,
+    appearance: PetAppearance,
     still: Option<(RestPose, PetVisualFrame)>,
     menus_dirty: bool,
     store: SettingsStore,
@@ -229,7 +229,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
         let mut host = Box::new(Self {
             backend,
             engine,
-            appearance: CatAppearance::default(),
+            appearance: PetAppearance::default(),
             still: None,
             menus_dirty: true,
             store,
@@ -553,12 +553,15 @@ impl<B: PlatformBackend> DesktopHost<B> {
             None
         } else if let Some(key) = RestPose::of(&output, config.size_px) {
             if !matches!(&self.still, Some((previous, _)) if *previous == key) {
-                self.still = Some((key, build_frame(&output, config, &self.appearance)));
+                self.still = Some((
+                    key,
+                    build_frame_with_look(&output, config, &self.appearance, self.settings.look),
+                ));
             }
             self.still.as_ref().map(|(_, frame)| frame)
         } else {
             self.still = None;
-            moving = build_frame(&output, config, &self.appearance);
+            moving = build_frame_with_look(&output, config, &self.appearance, self.settings.look);
             Some(&moving)
         };
         self.backend.apply_frame(&output, frame);
@@ -650,6 +653,17 @@ impl<B: PlatformBackend> DesktopHost<B> {
             }
             MenuAction::Locale(locale) => return self.set_locale(locale),
             MenuAction::Quit => return self.quit = true,
+            MenuAction::SetLook(look) => {
+                let current =
+                    pet_render::PetLook::resolve(self.settings.pet.species, self.settings.look);
+                if current == look {
+                    return;
+                }
+                self.settings.pet.species = look.species();
+                self.settings.look = Some(look);
+                self.still = None;
+                self.backend.invalidate_surface();
+            }
             MenuAction::SetActivityRange(range) => self.settings.pet.activity_range = range,
             MenuAction::SetLiveliness(level) => self.settings.pet.liveliness = level,
             MenuAction::PinDisplay(id) => self.settings.pet.pinned_display_id = id,
