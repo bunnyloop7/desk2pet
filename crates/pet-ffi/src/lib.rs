@@ -6,7 +6,7 @@ use pet_core::{
     PetEngine, PetInput, Point, Rect, StepOutput, TrackedWindowEvent, WindowSnapshot,
     WindowsFullscreenSignal,
 };
-use pet_render::{build_frame, CatAppearance, PetVisualFrame};
+use pet_render::{build_frame_with_look, PetAppearance, PetLook, PetVisualFrame};
 use serde::{Deserialize, Serialize};
 
 const ABI_VERSION: u32 = 1;
@@ -19,7 +19,8 @@ const ERR_PANIC: i32 = -2;
 pub struct D2pHandle {
     engine: PetEngine,
     displays: Vec<DisplayInfo>,
-    appearance: CatAppearance,
+    look: Option<PetLook>,
+    appearance: PetAppearance,
 }
 
 #[derive(Deserialize)]
@@ -160,20 +161,35 @@ unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
     }
 }
 
-fn parse_config(json: &[u8]) -> Option<PetConfig> {
+#[derive(Default, Deserialize)]
+struct RenderConfig {
+    #[serde(flatten)]
+    pet: PetConfig,
+    look: Option<PetLook>,
+}
+
+fn parse_config(json: &[u8]) -> Option<RenderConfig> {
     if json.is_empty() {
-        return Some(PetConfig::default());
+        return Some(RenderConfig::default());
     }
-    let config: PetConfig = serde_json::from_slice(json).ok()?;
+    let mut config: RenderConfig = serde_json::from_slice(json).ok()?;
+    if let Some(look) = config.look {
+        config.pet.species = look.species();
+    }
     (MIN_SIZE_PX..=MAX_SIZE_PX)
-        .contains(&config.size_px)
+        .contains(&config.pet.size_px)
         .then_some(config)
 }
 
 fn render(handle: &mut D2pHandle, json: &[u8]) -> Result<Vec<u8>, String> {
     let input: Input = serde_json::from_slice(json).map_err(|e| e.to_string())?;
     let step = handle.engine.step(&input.into());
-    let frame = build_frame(&step, handle.engine.config(), &handle.appearance);
+    let frame = build_frame_with_look(
+        &step,
+        handle.engine.config(),
+        &handle.appearance,
+        handle.look,
+    );
     let debug = Debug {
         grab_zone: handle.engine.held_zone(),
         surfaces: handle.engine.surfaces(),
@@ -248,9 +264,10 @@ pub unsafe extern "C" fn d2p_engine_new(
             serde_json::from_slice(displays).ok()?
         };
         Some(Box::into_raw(Box::new(D2pHandle {
-            engine: PetEngine::new(seed, config, displays.clone()),
+            engine: PetEngine::new(seed, config.pet, displays.clone()),
+            look: config.look,
             displays,
-            appearance: CatAppearance::default(),
+            appearance: PetAppearance::default(),
         })))
     })
     .ok()
@@ -304,7 +321,8 @@ pub unsafe extern "C" fn d2p_engine_update_config_json(
     };
     catch_unwind(AssertUnwindSafe(|| match parse_config(json) {
         Some(config) => {
-            handle.engine.set_config(config);
+            handle.engine.set_config(config.pet);
+            handle.look = config.look;
             OK
         }
         None => ERR_ARGUMENT,

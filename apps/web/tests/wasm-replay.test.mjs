@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { PET_LOOKS } from '../src/types.ts';
 import { MAX_FRAMES, Recorder, ReplaySession } from '../src/replay.ts';
 import { loadModule, PetWasmClient } from '../src/wasm.ts';
 
@@ -119,5 +120,40 @@ test('repeated steps do not grow wasm memory', () => {
   run(500);
   run(1000);
   assert.equal(engine.memoryBytes, size);
+  engine.free();
+});
+
+test('all pet portraits are distinct, persistent on reset and replayable through changes', () => {
+  const input = { now_ms: 1000, local_hour: 12, cursor: { x: -1000, y: -1000 }, commands: ['Sit'] };
+  const engine = PetWasmClient.create(module, SEED, config, displays);
+  const original = engine.step(input).frame;
+  const portraits = PET_LOOKS.map((look) => {
+    const settings = { ...config, look };
+    engine.updateConfig(settings);
+    engine.reset(SEED);
+    const portrait = engine.step(input).frame;
+    const other = PetWasmClient.create(module, SEED, settings, displays);
+    assert.deepEqual(other.step(input).frame, portrait);
+    other.free();
+    return JSON.stringify(portrait.parts);
+  });
+  assert.equal(new Set(portraits).size, 9);
+  assert.equal(portraits[0], JSON.stringify(original.parts));
+  assert.throws(() => engine.updateConfig({ ...config, look: 'missing' }), /config rejected/);
+  engine.reset(SEED);
+  assert.equal(JSON.stringify(engine.step(input).frame.parts), portraits.at(-1));
+
+  const recorder = new Recorder(engine);
+  const frames = PET_LOOKS.map((look, i) => {
+    const next = { ...input, now_ms: 1200 + 200 * i };
+    const settings = { ...config, look };
+    engine.updateConfig(settings);
+    recorder.push({ input: next, config: settings });
+    return engine.step(next).frame;
+  });
+  const replay = new ReplaySession(recorder.finish());
+  for (const index of [8, 4, 0, 1, 2, 3, 4, 5, 6, 7, 8]) {
+    assert.deepEqual(replay.seek(index).frame, frames[index]);
+  }
   engine.free();
 });

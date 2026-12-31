@@ -45,6 +45,13 @@ export class Renderer {
     this.last = '';
   }
 
+  drawPortrait(result: Rendered): void {
+    const size = result.frame.size_px;
+    this.resize(size, size);
+    const position = { x: size / 2, y: size * (1 - GROUND_OFFSET) };
+    this.draw({ ...result, step: { ...result.step, position, visible: true } });
+  }
+
   drawsPerSecond(now: number): number {
     this.draws = this.draws.filter((at) => now - at < 1000);
     return this.draws.length;

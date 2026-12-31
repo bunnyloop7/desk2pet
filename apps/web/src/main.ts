@@ -1,13 +1,15 @@
 import './style.css';
 import { Desktop } from './desktop.ts';
 import { dictionaries, type Key, type Lang } from './i18n.ts';
+import { setupPetPicker } from './picker.ts';
+import { PET_LOOKS } from './types.ts';
 import { Renderer } from './renderer.ts';
 import { Recorder, ReplaySession, type Recording } from './replay.ts';
 import type { ActionKind, DisplayInfo, InputEvent, PetCommand, PetConfig, PetInput, Rendered, WindowEvent } from './types.ts';
 import { loadModule, PetWasmClient } from './wasm.ts';
 
 const SEED = 20240611n;
-const PET_SIZE = 120;
+const PET_SIZE = 152;
 const TASKBAR = 48;
 const LURE_RADIUS = 280;
 const RAMP_MS = 1000;
@@ -57,7 +59,10 @@ async function start(): Promise<void> {
   const menu = $('#menu');
   const renderer = new Renderer($<HTMLCanvasElement>('#pet'));
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const savedLook = stored('look');
+  const initialLook = PET_LOOKS.find((look) => look === savedLook) ?? 'ink';
   const config: PetConfig = {
+    look: initialLook,
     activity_range: 'normal',
     liveliness: 'normal',
     size_px: PET_SIZE,
@@ -143,6 +148,13 @@ async function start(): Promise<void> {
   translate();
   press();
   desktop.layout(display().work_area);
+  const picker = $<HTMLDialogElement>('#pet-picker');
+  setupPetPicker(picker, module, config, display(), initialLook, (look) => {
+    leaveReplay();
+    config.look = look;
+    store('look', look);
+    reconfigure();
+  });
   translate();
   renderer.resize(stage.clientWidth, stage.clientHeight);
   const engine = PetWasmClient.create(module, SEED, config, [display()]);
@@ -342,7 +354,7 @@ async function start(): Promise<void> {
     resume();
   });
 
-  const onStage = (target: EventTarget | null) => !(target as Element).closest?.('#toolbar, #drawer, #hint, #menu');
+  const onStage = (target: EventTarget | null) => !(target as Element).closest?.('#toolbar, #drawer, #hint, #menu, #pet-picker');
   const track = (event: PointerEvent | MouseEvent) => {
     pointer.x = event.clientX;
     pointer.y = event.clientY;
@@ -351,13 +363,15 @@ async function start(): Promise<void> {
   };
 
   document.addEventListener('pointermove', (event) => {
+    if (picker.open) return;
     track(event);
     wake();
   }, true);
   document.addEventListener('pointerdown', (event) => {
     if (!menu.hidden && !menu.contains(event.target as Node)) menu.hidden = true;
-    track(event);
     consumed = false;
+    if (picker.open) return;
+    track(event);
     if (replay || !onStage(event.target)) return;
     flush();
     consumed = last.step.input_window_enabled && overPet();
@@ -425,6 +439,7 @@ async function start(): Promise<void> {
     wake();
   };
   document.addEventListener('keydown', (event) => {
+    if (picker.open) return;
     if (event.key === 'Escape') menu.hidden = true;
     if (event.key === 'Shift') {
       if (!event.repeat) shift(true);
@@ -442,7 +457,7 @@ async function start(): Promise<void> {
     shift(false);
   });
 
-  window.addEventListener('resize', () => {
+  const relayout = () => {
     const area = display().work_area;
     renderer.resize(stage.clientWidth, stage.clientHeight);
     desktop.layout(area);
@@ -450,7 +465,8 @@ async function start(): Promise<void> {
     displaysDirty = windowsDirty = true;
     if (replay) showReplay();
     else wake();
-  });
+  };
+  window.addEventListener('resize', relayout);
   drawer.style.top = `${display().work_area.y + 4}px`;
 
   const reconfigure = () => {
@@ -469,7 +485,9 @@ async function start(): Promise<void> {
     if (set === 'lang') {
       lang = button.value as Lang;
       store('lang', lang);
+      const height = toolbar.offsetHeight;
       translate();
+      if (height !== toolbar.offsetHeight) relayout();
       replayControls();
       if (last) telemetry(replay?.current ?? last);
     } else if (set === 'range') config.activity_range = button.value as PetConfig['activity_range'];

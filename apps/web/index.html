@@ -9,6 +9,15 @@
   <body>
     <main id="stage">
       <div id="toolbar" role="toolbar" data-i18n-label="toolbar.label">
+        <div class="group">
+          <button id="choose-pet" type="button" aria-haspopup="dialog" aria-controls="pet-picker" disabled>
+            <canvas id="current-pet" width="96" height="96" aria-hidden="true"></canvas>
+            <span data-i18n="pet.choose"></span>
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+              <path d="m2 4 4 4 4-4" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
+            </svg>
+          </button>
+        </div>
         <div class="group" role="group" data-i18n-label="lang.label">
           <button type="button" data-set="lang" value="ko" lang="ko">한국어</button>
           <button type="button" data-set="lang" value="en" lang="en">English</button>
@@ -104,6 +113,15 @@
 
       <p id="error" role="alert" data-i18n="load.error" hidden></p>
     </main>
+    <dialog id="pet-picker" aria-labelledby="pet-title">
+      <div class="picker-content">
+        <header>
+          <h2 id="pet-title" data-i18n="pet.choose"></h2>
+          <button id="close-picker" type="button" data-i18n-label="pet.close">×</button>
+        </header>
+        <div id="pet-grid"></div>
+      </div>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

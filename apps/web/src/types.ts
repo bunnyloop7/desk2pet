@@ -46,7 +46,11 @@ export interface WindowSnapshot {
   is_cloaked: boolean;
 }
 
+export const PET_LOOKS = ['ink', 'ginger', 'calico', 'beagle', 'corgi', 'dachshund', 'snow', 'lop', 'dutch'] as const;
+export type PetLook = (typeof PET_LOOKS)[number];
+
 export interface PetConfig {
+  look?: PetLook;
   activity_range: 'quiet' | 'normal' | 'free';
   liveliness: 'quiet' | 'normal' | 'active';
   size_px: number;
