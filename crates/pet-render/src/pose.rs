@@ -1,23 +1,21 @@
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-use pet_core::{ActionKind, BodyProfile, Facing, PetConfig, Point, StepOutput, Turn};
+use pet_core::{ActionKind, BodyProfile, Facing, PetConfig, PetSpecies, Point, StepOutput, Turn};
 
-use crate::palette::{CatAppearance, Color};
+use crate::palette::{Color, Palette, PetAppearance};
+use crate::PetLook;
+
+mod anatomy;
+mod coat;
+mod head;
 use crate::raster::{part_bounds, union_bounds};
 use crate::scene::{PartKind, PartTransform, PetVisualFrame, ShapePrimitive, Style};
 
 const GROUND: f32 = 0.920;
 const DEFAULT_STRETCH: f32 = 1.35;
-const MAX_STRETCH: f32 = 1.6;
 const SWING_GAIN: f32 = 0.25;
-const RIM_WIDTH: f32 = 0.015;
-const TAIL_MARGIN: f32 = RIM_WIDTH + 0.002;
-const WHITE: Color = Color {
-    r: 255,
-    g: 255,
-    b: 255,
-    a: 1.0,
-};
+const RIM_WIDTH: f32 = 0.021;
+const TAIL_MARGIN: f32 = RIM_WIDTH + 0.005;
 
 macro_rules! rig {
     (linear { $($linear:ident),+ } angular { $($angular:ident),+ }) => {
@@ -148,24 +146,24 @@ fn standing() -> Rig {
     r.torso(0.433, 0.709, FRAC_PI_2, 1.086, 1.4);
     r.head(0.622, 0.516, -0.047);
     r.head_scale = 1.044;
-    r.front_near(0.595, 0.783, 0.638, GROUND);
-    r.front_far(0.525, 0.76, 0.52, 0.922);
+    r.front_near(0.583, 0.738, 0.596, GROUND);
+    r.front_far(0.572, 0.76, 0.706, 0.899);
     r.back_near(0.304, 0.803, 0.289, GROUND);
-    r.back_far(0.388, 0.76, 0.412, 0.922);
+    r.back_far(0.354, 0.76, 0.385, 0.901);
     r.tail(0.247, 0.697, -2.33, -1.746, -1.153);
     r
 }
 
 fn sitting() -> Rig {
     let mut r = standing();
-    r.torso(0.477, 0.764, 0.05, 1.127, 1.04);
+    r.torso(0.477, 0.764, 0.08, 1.134, 1.04);
     r.head(0.51, 0.515, -0.038);
     r.head_scale = 1.098;
     r.front_near(0.523, 0.795, 0.541, GROUND);
     r.front_far(0.625, 0.78, 0.666, 0.918);
     r.back_near(0.365, 0.851, 0.374, 0.920);
     r.back_far(0.412, 0.850, 0.446, 0.91);
-    r.tail(0.409, 0.817, 2.54, -2.92, -1.557);
+    r.tail(0.390, 0.808, 2.69, -2.64, -1.518);
     r.yaw = 0.15;
     r
 }
@@ -215,8 +213,9 @@ impl Stride {
 }
 
 struct Posing<'a> {
+    design: PetLook,
     step: &'a StepOutput,
-    look: &'a CatAppearance,
+    look: &'a PetAppearance,
     profile: BodyProfile,
     size: f32,
 }
@@ -418,15 +417,15 @@ impl Posing<'_> {
             }
             Sleep => {
                 let breath = 0.035 * wave;
-                r.torso(0.413, 0.705, FRAC_PI_2, 1.174 + breath, 1.39);
+                r.torso(0.413, 0.722, FRAC_PI_2, 1.18 + breath, 1.39);
                 r.hind_alpha = 0.0;
                 r.front_alpha = 0.0;
-                r.head(0.603, 0.715 - breath * 0.2, 0.19);
+                r.head(0.603, 0.734 - breath * 0.2, 0.19);
                 r.front_near(0.58, 0.86, 0.66, GROUND);
                 r.front_far(0.52, 0.86, 0.58, 0.91);
                 r.back_near(0.36, 0.86, 0.46, GROUND);
                 r.back_far(0.40, 0.85, 0.50, 0.91);
-                r.tail(0.178, 0.754, 1.073, 0.23, -0.085);
+                r.tail(0.218, 0.72, 1.387, 0.21, -0.09);
                 r.curl = 1.0;
                 (r.eye_open, r.happy, r.yaw) = (0.0, -1.0, 0.1);
                 r.shadow_w = 0.355;
@@ -582,13 +581,17 @@ impl Posing<'_> {
             r.back_near_px += lag * ahead;
             r.back_far_px += lag * ahead;
         }
+        self.anatomy(&mut r, action, phase);
         r
     }
 
     fn armpits(&self, r: &mut Rig) {
-        let stretch = self.step.hold.map_or(DEFAULT_STRETCH, |h| {
-            finite(h.stretch).clamp(1.0, MAX_STRETCH)
-        });
+        let stretch = self
+            .step
+            .hold
+            .map_or(DEFAULT_STRETCH.min(self.profile.max_stretch), |h| {
+                finite(h.stretch).clamp(1.0, self.profile.max_stretch)
+            });
         let half = self.look.body.torso_ry * stretch;
         let bottom = 0.31 + 2.0 * half;
         r.airborne(0.5, 0.42);
@@ -636,10 +639,11 @@ fn rotate(x: f32, y: f32, angle: f32) -> (f32, f32) {
 }
 
 struct Painter<'a> {
-    look: &'a CatAppearance,
+    design: PetLook,
+    colors: Palette,
+    look: &'a PetAppearance,
     eyes: Point,
     pitch: f32,
-    ahead: f32,
     tail_projection: f32,
     size: f32,
     parts: Vec<PartTransform>,
@@ -649,7 +653,7 @@ impl Painter<'_> {
     fn style(&self, fill: Color) -> Style {
         Style {
             fill: Some(fill),
-            stroke: Some(self.look.colors.outline),
+            stroke: Some(self.colors.outline),
             stroke_width: self.look.body.outline_width * self.size,
         }
     }
@@ -700,7 +704,7 @@ impl Painter<'_> {
     }
 
     fn path(&self, start: (f32, f32), curves: &[[f32; 4]]) -> Vec<[f32; 2]> {
-        const CURVE_SAMPLES: usize = 6;
+        const CURVE_SAMPLES: usize = 9;
         let mut points = Vec::with_capacity(1 + CURVE_SAMPLES * curves.len());
         let (mut x, mut y) = start;
         points.push([x * self.size, y * self.size]);
@@ -763,421 +767,9 @@ impl Painter<'_> {
         });
     }
 
-    fn leg(&mut self, kind: PartKind, hip: (f32, f32), paw: (f32, f32), alpha: f32, pads: f32) {
-        let b = self.look.body;
-        let c = self.look.colors;
-        let far = matches!(kind, PartKind::BackLegFar | PartKind::FrontLegFar);
-        let fill = if far {
-            c.body.mix(c.outline, 0.77)
-        } else {
-            c.body
-        };
-        let (dx, dy) = (paw.0 - hip.0, paw.1 - hip.1);
-        let length = dx.hypot(dy);
-        let angle = (-dx).atan2(dy);
-        let (r, w) = (b.paw_radius, b.leg_radius);
-        let sock = c.accent.mix(c.body, if far { 0.46 } else { 0.05 });
-        let start = (-w, 0.0);
-        let curve = [
-            [-w * 1.04, length * 0.52, -r, length - r * 0.27],
-            [-r * 1.17, length + r * 0.89, -r * 0.025, length + r * 0.935],
-            [r * 1.15, length + r * 0.89, r, length - r * 0.17],
-            [w * 0.77, length * 0.31, w, 0.0],
-            [w * 0.95, -w * 0.87, 0.0, -w * 0.83],
-            [-w, -w * 0.83, -w, 0.0],
-        ];
-        let mut shapes = vec![
-            self.curve(start, &curve, Self::flat(fill)),
-            self.ellipse(
-                0.0,
-                length,
-                r * 0.90,
-                r * 0.84,
-                Self::flat(fill.mix(sock, pads)),
-            ),
-            self.curve(
-                (-r, length - r * 0.27),
-                &[
-                    curve[1],
-                    curve[2],
-                    [r * 0.83, length - r * 0.23, r * 0.72, length - r * 0.17],
-                    [r * 0.37, length + r * 0.18, r * 0.06, length + r * 0.063],
-                    [-r * 0.42, length - r * 0.13, -r, length - r * 0.27],
-                ],
-                Self::flat(sock),
-            ),
-        ];
-        if !far {
-            shapes.push(self.arc_line(
-                start,
-                &curve[..1],
-                self.line(c.outline.fade(0.65), b.outline_width),
-            ));
-        }
-        if pads > 0.0 {
-            let toe = Self::flat(c.paw_pad.fade(pads));
-            shapes.push(self.ellipse(0.0, length + r * 0.23, r * 0.43, r * 0.29, toe));
-            for x in [-0.48f32, 0.0, 0.48] {
-                shapes.push(self.ellipse(
-                    x * r,
-                    length - r * (0.35 - 0.32 * x.abs()),
-                    r * 0.16,
-                    r * 0.17,
-                    toe,
-                ));
-            }
-        }
-        self.add(kind, hip, angle, (1.0, 1.0), alpha, shapes);
-    }
-
-    fn tail(&mut self, rig: &Rig) {
-        let t = self.look.tail;
-        let c = self.look.colors;
-        let radius = t.radius * (1.0 + 0.43 * rig.puff);
-        let w = self.look.body.outline_width;
-        let margin = (radius + TAIL_MARGIN + w * 0.5).min(0.5);
-        let inner = (radius - w * 0.25).max(0.0);
-        let start = (rig.tail_x, rig.tail_y);
-        let swing = -rig.swing * SWING_GAIN;
-        let extend = |(x, y): (f32, f32), angle: f32| {
-            let (dx, dy) = rotate(t.segment_length, 0.0, angle);
-            let dx = dx * self.tail_projection;
-            let (sx, sy) = rotate(x + dx - rig.pivot_x, y + dy - rig.pivot_y, swing);
-            let clip = |v: f32| v.clamp(margin, 1.0 - margin);
-            let (x, y) = rotate(
-                clip(sx + rig.pivot_x) - rig.pivot_x,
-                clip(sy + rig.pivot_y) - rig.pivot_y,
-                -swing,
-            );
-            (x + rig.pivot_x, y + rig.pivot_y)
-        };
-        let a = extend(start, rig.tail_0);
-        let b = extend(a, rig.tail_1);
-        let end = extend(b, rig.tail_2);
-        let mid = ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
-        let points = self.path(start, &[[a.0, a.1, mid.0, mid.1], [b.0, b.1, end.0, end.1]]);
-        let tip = (b.0 + (end.0 - b.0) * 0.74, b.1 + (end.1 - b.1) * 0.74);
-        let (dx, dy) = (end.0 - tip.0, end.1 - tip.1);
-        let tip_fill = Self::flat(c.body.mix(c.accent, 0.095));
-        let cap = self.capsule((dx.hypot(dy), 0.0), inner, tip_fill);
-        let tail = vec![
-            ShapePrimitive::Polyline {
-                points: points.clone(),
-                style: self.line(c.outline, 2.0 * radius + w * 0.5),
-            },
-            ShapePrimitive::Polyline {
-                points,
-                style: self.line(c.body, 2.0 * radius - w * 0.5),
-            },
-        ];
-        let mut curl = Vec::new();
-        if rig.curl > 0.0 {
-            curl.extend_from_slice(&tail);
-            curl.push(ShapePrimitive::Capsule {
-                x1: tip.0 * self.size,
-                y1: tip.1 * self.size,
-                x2: end.0 * self.size,
-                y2: end.1 * self.size,
-                radius: inner * self.size,
-                style: tip_fill,
-            });
-        }
-        self.add(
-            PartKind::TailBase,
-            (0.0, 0.0),
-            0.0,
-            (1.0, 1.0),
-            rig.torso_alpha,
-            tail,
-        );
-        self.add(
-            PartKind::TailMid,
-            (0.0, 0.0),
-            0.0,
-            (1.0, 1.0),
-            rig.curl,
-            curl,
-        );
-        self.add(
-            PartKind::TailTip,
-            tip,
-            dy.atan2(dx),
-            (1.0, 1.0),
-            rig.torso_alpha,
-            vec![cap],
-        );
-    }
-
-    fn torso(&mut self, rig: &Rig) {
-        let b = self.look.body;
-        let c = self.look.colors;
-        let (rx, ry) = (b.torso_rx * (1.0 + 0.12 * rig.arch), b.torso_ry);
-        let bib = rig.torso_rot.cos().max(0.0).powi(4);
-        let shapes = vec![
-            self.ellipse(0.0, 0.0, rx, ry, Self::flat(c.body)),
-            self.ellipse(
-                -rx * 0.19,
-                -ry * 0.07,
-                rx * 0.79,
-                ry * 0.89,
-                Self::flat(c.body.mix(c.accent, 0.041)),
-            ),
-            self.curve(
-                (-0.117, -0.137),
-                &[
-                    [-0.076, -0.19, 0.079, -0.16],
-                    [0.143, -0.109, 0.077, -0.012],
-                    [0.075, -0.025, 0.057, -0.032],
-                    [0.039, 0.027, -0.007, 0.061],
-                    [-0.072, 0.008, -0.082, -0.035],
-                    [-0.099, -0.019, -0.097, -0.002],
-                    [-0.141, -0.071, -0.117, -0.137],
-                ],
-                Self::flat(c.accent.mix(c.body, 0.125).fade(bib)),
-            ),
-        ];
-        self.add(
-            PartKind::Torso,
-            (rig.torso_x, rig.torso_y),
-            rig.torso_rot,
-            (rig.torso_sx, rig.torso_sy),
-            rig.torso_alpha,
-            shapes,
-        );
-    }
-
-    fn head(&mut self, rig: &Rig) {
-        let body = self.look.body;
-        let ears = self.look.ears;
-        let c = self.look.colors;
-        let side_view = rig.yaw.abs().min(1.0);
-        let at = (rig.head_x, rig.head_y);
-        let scale = (
-            rig.head_scale * body.head_rx / 0.27 * (1.0 - 0.064 * side_view),
-            rig.head_scale * body.head_ry / 0.20,
-        );
-        let tilt = |side: f32, twitch: f32| side * 0.44 * rig.ear_flat + twitch * 0.5;
-        let ear = |side: f32, twitch: f32| {
-            let (x, y) = rotate(
-                side * 0.034,
-                -ears.height * (1.0 - 0.28 * rig.ear_flat),
-                tilt(side, twitch),
-            );
-            let tip = (side * ears.offset_x + x, -ears.offset_y + y);
-            let width = ears.half_width;
-            [
-                [
-                    side * 0.218 + 0.5 * x,
-                    -0.113 + 0.5 * y,
-                    tip.0 + side * width * 0.39,
-                    tip.1 + 0.038,
-                ],
-                [
-                    tip.0 + side * 0.030,
-                    tip.1 - 0.033,
-                    tip.0 - side * 0.032,
-                    tip.1 + 0.010,
-                ],
-                [tip.0 - side * 0.097, tip.1 + 0.102, side * 0.081, -0.192],
-            ]
-        };
-        let left = ear(-1.0, rig.ear_left);
-        let right = ear(1.0, rig.ear_right);
-        let contour = [
-            [-0.25, -0.07, -0.23, -0.103],
-            left[0],
-            left[1],
-            left[2],
-            [-0.003, -0.210, 0.081, -0.192],
-            [right[2][0], right[2][1], right[1][2], right[1][3]],
-            [right[1][0], right[1][1], right[0][2], right[0][3]],
-            [right[0][0], right[0][1], 0.23, -0.103],
-            [0.25, -0.07, 0.254, -0.025],
-            [0.288, 0.111, 0.160, 0.170],
-            [0.104, 0.199, 0.0, 0.198],
-            [-0.097, 0.201, -0.169, 0.167],
-            [-0.284, 0.105, -0.254, -0.025],
-        ];
-        for (kind, side, twitch) in [
-            (PartKind::EarLeft, -1.0, rig.ear_left),
-            (PartKind::EarRight, 1.0, rig.ear_right),
-        ] {
-            let (dx, dy) = rotate(
-                side * ears.offset_x * scale.0,
-                -ears.offset_y * scale.1,
-                rig.head_rot,
-            );
-            let inner = self.curve(
-                (-0.012, -0.070),
-                &[
-                    [0.019, -0.117, 0.032, -0.105],
-                    [0.054, -0.098, 0.062, -0.027],
-                    [0.039, -0.059, -0.012, -0.070],
-                ],
-                Self::flat(c.paw_pad.mix(c.accent, 0.28)),
-            );
-            self.add(
-                kind,
-                (at.0 + dx, at.1 + dy),
-                rig.head_rot + tilt(side, twitch),
-                (
-                    side * scale.0 * ears.half_width / 0.10,
-                    scale.1 * ears.height / 0.16 * (1.0 - 0.28 * rig.ear_flat),
-                ),
-                1.0,
-                vec![inner],
-            );
-        }
-        let base = self.curve((-0.254, -0.025), &contour, Self::flat(c.body));
-        let shade = self.curve(
-            (-0.256, 0.021),
-            &[
-                [-0.217, 0.151, -0.019, 0.158],
-                [0.203, 0.158, 0.258, 0.017],
-                [0.251, 0.138, 0.142, 0.177],
-                [-0.029, 0.233, -0.163, 0.172],
-                [-0.254, 0.13, -0.256, 0.021],
-            ],
-            Self::flat(c.outline.fade(0.60)),
-        );
-        let sheen = self.curve(
-            (-0.192, -0.093),
-            &[
-                [-0.137, -0.206, 0.019, -0.173],
-                [0.094, -0.153, 0.096, -0.117],
-                [0.028, -0.069, -0.171, -0.052],
-                [-0.212, -0.053, -0.192, -0.093],
-            ],
-            Self::flat(c.accent.fade(0.021)),
-        );
-        let shapes = vec![base, shade, sheen];
-        self.add(PartKind::Head, at, rig.head_rot, scale, 1.0, shapes);
-        self.face(rig, scale);
-    }
-
-    fn face(&mut self, rig: &Rig, scale: (f32, f32)) {
-        let c = self.look.colors;
-        let open = rig.eye_open.clamp(0.0, 1.0);
-        let ink = c.outline.mix(
-            Color {
-                r: 5,
-                g: 3,
-                b: 14,
-                a: 1.0,
-            },
-            0.8,
-        );
-        let turn = rig.yaw.clamp(-1.0, 1.0);
-        let yaw = turn * 0.129;
-        let (dx, dy) = rotate(yaw * scale.0, self.pitch * 0.031 * scale.1, rig.head_rot);
-        let mut shapes = Vec::with_capacity(21);
-        let lid = (1.0 - open * 3.5).clamp(0.0, 1.0);
-        let gaze = (turn * 0.005 + self.eyes.x * 0.007).clamp(-0.010, 0.010);
-        for side in [-1.0, 1.0] {
-            let side_turn = (turn * side).max(0.0);
-            let perspective = 1.0 - 0.57 * side_turn * side_turn;
-            let x = side * 0.119 * (1.0 - 0.36 * turn * turn);
-            let y = 0.017 - rig.wide * 0.008;
-            let grow = 1.0 + 0.13 * rig.wide;
-            let alpha = (1.0 - lid) * (1.0 - rig.dizzy);
-            if alpha > 0.0 {
-                let w = 0.063 * grow * perspective;
-                let h = 0.059 * grow * open;
-                let px = x + gaze * perspective;
-                let py = y + h * (self.eyes.y * 0.115 - 0.025);
-                shapes.push(self.ellipse(x, y, w, h, Self::flat(c.eyes.fade(alpha))));
-                shapes.push(self.ellipse(
-                    px,
-                    py,
-                    w * 0.815,
-                    h * 0.838,
-                    Self::flat(ink.fade(alpha)),
-                ));
-                shapes.push(self.ellipse(
-                    px - w * 0.31 * self.ahead,
-                    py - h * 0.38,
-                    w * 0.24,
-                    h * 0.262,
-                    Self::flat(WHITE.fade(alpha)),
-                ));
-                shapes.push(self.ellipse(
-                    px + w * 0.33 * self.ahead,
-                    py + h * 0.31,
-                    w * 0.107,
-                    h * 0.103,
-                    Self::flat(c.accent.fade(alpha)),
-                ));
-            }
-            if lid > 0.0 {
-                let bend = -0.044 * rig.happy;
-                let w = 0.040 * perspective;
-                shapes.push(self.arc_line(
-                    (x - w, y),
-                    &[[x, y + bend, x + w, y]],
-                    self.line(c.eyes.fade(lid * (1.0 - rig.dizzy)), 0.014),
-                ));
-            }
-            if rig.dizzy > 0.0 {
-                let stroke = self.line(c.eyes.fade(rig.dizzy), 0.014);
-                shapes
-                    .push(self.polyline(&[(x - 0.022, y - 0.022), (x + 0.022, y + 0.022)], stroke));
-                shapes
-                    .push(self.polyline(&[(x - 0.022, y + 0.022), (x + 0.022, y - 0.022)], stroke));
-            }
-            let cheek = side * 0.166 * (1.0 - 0.46 * turn * turn);
-            shapes.push(self.ellipse(
-                cheek,
-                0.095,
-                0.031 * perspective,
-                0.013,
-                Self::flat(c.blush.fade(0.77 * (1.0 - side_turn * side_turn))),
-            ));
-        }
-        let gape = rig.gape;
-        if gape > 0.0 {
-            shapes.push(self.ellipse(
-                0.0,
-                0.079 + 0.017 * gape,
-                0.029 * gape,
-                0.027 * gape,
-                Self::flat(ink),
-            ));
-            shapes.push(self.ellipse(
-                0.0,
-                0.079 + 0.029 * gape,
-                0.017 * gape,
-                0.012 * gape,
-                Self::flat(c.blush),
-            ));
-        }
-        let lips = self.line(c.accent, 0.010);
-        shapes.push(self.arc_line(
-            (-0.030, 0.068),
-            &[[-0.018, 0.087, 0.0, 0.066], [0.018, 0.087, 0.03, 0.068]],
-            lips,
-        ));
-        shapes.push(self.curve(
-            (-0.015, 0.042),
-            &[
-                [-0.012, 0.035, 0.011, 0.038],
-                [0.021, 0.04, 0.0, 0.056],
-                [-0.009, 0.052, -0.015, 0.042],
-            ],
-            Self::flat(c.blush),
-        ));
-        self.add(
-            PartKind::FaceOverlay,
-            (rig.head_x + dx, rig.head_y + dy),
-            rig.head_rot,
-            scale,
-            1.0,
-            shapes,
-        );
-    }
-
     fn hands(&mut self, rig: &Rig) {
-        let c = self.look.colors;
-        let skin = c.paw_pad.mix(c.accent, 0.78);
+        let c = self.colors;
+        let skin = Color::rgb(0xffdbc7);
         let shadow = skin.mix(c.paw_pad, 0.31);
         let at = (rig.hand_x, rig.hand_y);
         let back = vec![self.curve(
@@ -1234,7 +826,7 @@ impl Painter<'_> {
     }
 
     fn backdrop(&mut self, rig: &Rig, facing: Facing) {
-        let c = self.look.colors;
+        let c = self.colors;
         let x = if facing == Facing::Left {
             1.0 - rig.shadow_x
         } else {
@@ -1256,35 +848,45 @@ impl Painter<'_> {
         // The rim sits behind the complete silhouette so joints share a single edge.
         for part in &self.parts {
             use PartKind::*;
-            if part.alpha <= 0.0
-                || matches!(
-                    part.kind,
-                    EarLeft | EarRight | TailMid | TailTip | FaceOverlay
-                )
-            {
+            if part.alpha <= 0.0 || matches!(part.kind, TailMid | TailTip | FaceOverlay) {
                 continue;
             }
-            let Some(shape) = part.shapes.first() else {
+            if matches!(part.kind, EarLeft | EarRight) && self.design.species() == PetSpecies::Cat {
                 continue;
+            }
+            let contours = match part.kind {
+                Torso => 2,
+                _ => 1,
             };
-            let (path, closed, style) = crate::raster::outline(shape);
-            let mut points = path;
-            for p in &mut points {
-                *p = part.apply(*p);
+            for shape in part.shapes.iter().take(contours) {
+                let (path, closed, style) = crate::raster::outline(shape);
+                let mut points = path;
+                for p in &mut points {
+                    *p = part.apply(*p);
+                }
+                if closed {
+                    points.push(points[0]);
+                }
+                let base = style.stroke_width * (part.scale_x * part.scale_y).abs().sqrt();
+                let border = RIM_WIDTH * self.size;
+                if matches!(self.design, PetLook::Snow | PetLook::Calico) {
+                    shapes.push(ShapePrimitive::Polyline {
+                        points: points.clone(),
+                        style: self.line(
+                            Color::rgb(0x86615c).fade(0.34 * part.alpha),
+                            2.0 * RIM_WIDTH + 0.010,
+                        ),
+                    });
+                }
+                shapes.push(ShapePrimitive::Polyline {
+                    points,
+                    style: Style {
+                        fill: None,
+                        stroke: Some(Color::rgb(0xfffcf6).fade(part.alpha)),
+                        stroke_width: base + 2.0 * border,
+                    },
+                });
             }
-            if closed {
-                points.push(points[0]);
-            }
-            let base = style.stroke_width * (part.scale_x * part.scale_y).abs().sqrt();
-            let border = RIM_WIDTH * self.size;
-            shapes.push(ShapePrimitive::Polyline {
-                points,
-                style: Style {
-                    fill: None,
-                    stroke: Some(c.accent.mix(WHITE, 0.6).fade(part.alpha)),
-                    stroke_width: base + 2.0 * border,
-                },
-            });
         }
         self.add(PartKind::Shadow, (0.0, 0.0), 0.0, (1.0, 1.0), 1.0, shapes);
         self.parts.rotate_right(1);
@@ -1339,14 +941,25 @@ impl Painter<'_> {
 pub fn build_frame(
     step: &StepOutput,
     config: &PetConfig,
-    appearance: &CatAppearance,
+    appearance: &PetAppearance,
 ) -> PetVisualFrame {
+    build_frame_with_look(step, config, appearance, None)
+}
+
+pub fn build_frame_with_look(
+    step: &StepOutput,
+    config: &PetConfig,
+    appearance: &PetAppearance,
+    selected: Option<PetLook>,
+) -> PetVisualFrame {
+    let design = PetLook::resolve(config.species, selected);
     let size = if config.size_px.is_finite() && config.size_px > 0.0 {
         config.size_px
     } else {
         PetConfig::default().size_px
     };
     let posing = Posing {
+        design,
         step,
         look: appearance,
         profile: config.species.body_profile(size),
@@ -1387,10 +1000,11 @@ pub fn build_frame(
     rig.ear_right += 0.11 * look.y;
 
     let mut painter = Painter {
+        design,
+        colors: design.colors(appearance.colors),
         look: appearance,
         eyes: Point::new(tracking.eyes.x * ahead, tracking.eyes.y),
         pitch: look.y,
-        ahead,
         tail_projection: tracking.turn.map_or(1.0, |t| t.tail * ahead),
         size,
         parts: Vec::with_capacity(15),

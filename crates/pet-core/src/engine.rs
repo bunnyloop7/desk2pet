@@ -505,7 +505,10 @@ impl PetEngine {
     }
 
     pub fn set_config(&mut self, config: PetConfig) {
-        let geometry_changed = self.config.size_px != config.size_px
+        let interrupted_grab =
+            self.config.species != config.species && (self.hold.is_some() || self.press.is_some());
+        let geometry_changed = interrupted_grab
+            || self.config.size_px != config.size_px
             || self.config.pinned_display_id != config.pinned_display_id;
         self.profile = config.species.body_profile(config.size_px);
         self.config = config;

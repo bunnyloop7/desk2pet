@@ -1,10 +1,14 @@
+mod looks;
 pub mod palette;
 pub mod pose;
 pub mod raster;
 pub mod scene;
 
-pub use palette::{BodyShape, CatAppearance, Color, EarShape, Palette, StrideShape, TailShape};
-pub use pose::build_frame;
+pub use looks::PetLook;
+pub use palette::{
+    BodyShape, CatAppearance, Color, EarShape, Palette, PetAppearance, StrideShape, TailShape,
+};
+pub use pose::{build_frame, build_frame_with_look};
 pub use raster::{
     raster_side_px, rasterize_frame, CachePlan, FrameBudgetTracker, RenderStrategy, RgbaBuffer,
     CACHE_CAP_BYTES, MAX_LIVE_RASTER_PX,

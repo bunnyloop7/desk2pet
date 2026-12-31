@@ -501,3 +501,35 @@ fn lifting_during_a_turn_uses_the_side_that_was_pressed() {
     sim.tick(16);
     assert_eq!(sim.engine.held_zone(), Some(GrabZone::Scruff));
 }
+
+#[test]
+fn changing_species_drops_the_previous_grip_without_a_throw() {
+    for species in [PetSpecies::Dog, PetSpecies::Rabbit] {
+        let mut sim = Sim::new(42, PetConfig::default());
+        sim.grab(GrabZone::Scruff);
+        sim.run(200);
+        assert_eq!(sim.engine.held_zone(), Some(GrabZone::Scruff));
+        sim.engine.set_config(PetConfig {
+            species,
+            ..Default::default()
+        });
+        let out = sim.tick(16);
+        assert!(out.hold.is_none());
+        assert!(out.requests.contains(&ShellRequest::ClearStuckHold));
+        assert_ne!(out.action, ActionKind::Fly);
+        sim.release();
+        sim.run(500);
+        let side = if sim.out.facing == Facing::Right {
+            1.0
+        } else {
+            -1.0
+        };
+        sim.press(Point::new(
+            sim.out.position.x + side * 100.0,
+            sim.out.position.y - 200.0,
+        ));
+        sim.input.cursor.x += 10.0;
+        sim.tick(16);
+        assert_eq!(sim.engine.held_zone(), Some(GrabZone::Armpits));
+    }
+}

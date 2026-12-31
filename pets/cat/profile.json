@@ -1,33 +1,33 @@
 {
   "name": "cat",
   "colors": {
-    "body": "#323143",
+    "body": "#222331",
     "accent": "#FFF4E4",
-    "outline": "#211F30",
+    "outline": "#10111C",
     "blush": "#FC958B",
-    "eyes": "#FFD481",
+    "eyes": "#FFCB54",
     "paw_pad": "#E98183",
     "shadow": "rgba(34, 25, 53, 0.23)"
   },
   "body": {
-    "torso_rx": 0.203,
+    "torso_rx": 0.182,
     "torso_ry": 0.193,
-    "head_rx": 0.272,
-    "head_ry": 0.203,
+    "head_rx": 0.239,
+    "head_ry": 0.186,
     "leg_length": 0.2,
-    "leg_radius": 0.066,
-    "paw_radius": 0.064,
+    "leg_radius": 0.067,
+    "paw_radius": 0.059,
     "outline_width": 0.011
   },
   "ears": {
     "offset_x": 0.146,
-    "offset_y": 0.111,
-    "half_width": 0.095,
-    "height": 0.187
+    "offset_y": 0.114,
+    "half_width": 0.102,
+    "height": 0.211
   },
   "tail": {
-    "segment_length": 0.137,
-    "radius": 0.038
+    "segment_length": 0.16,
+    "radius": 0.044
   },
   "stride": {
     "front_anchor": 0.66,

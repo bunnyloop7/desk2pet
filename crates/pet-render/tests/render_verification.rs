@@ -549,3 +549,136 @@ fn a_real_reversal_moves_the_face_and_tail_through_the_center() {
         assert!(crossed && part(&prev, PartKind::FaceOverlay).x < size_px * 0.4);
     }
 }
+
+#[test]
+fn presets_stay_distinct_in_silhouette_and_visible_in_every_action() {
+    use pet_render::{build_frame_with_look, PetLook};
+    let profile = CatAppearance::default();
+    let mut looks = Vec::new();
+    for design in PetLook::ALL {
+        let config = PetConfig {
+            species: design.species(),
+            ..Default::default()
+        };
+        assert_eq!(PetLook::resolve(config.species, Some(design)), design);
+        for kind in ActionKind::ALL {
+            let mut out = if kind.is_held() {
+                held(kind, config.species.body_profile(240.0).max_stretch)
+            } else {
+                step(kind, 0.36)
+            };
+            let build = |p: &StepOutput| build_frame_with_look(p, &config, &profile, Some(design));
+            let built = build(&out);
+            assert_sound(&built);
+            let image = rasterize_frame(&built, 96, 96);
+            assert!(coverage(&image) > 0.05, "{design:?} {kind:?}");
+            if kind == ActionKind::Stand {
+                for (other, prev) in &looks {
+                    assert_ne!(&image.data, prev, "{other:?} {design:?}");
+                }
+                looks.push((design, image.data));
+            }
+            for dir in [-1.0, 1.0] {
+                out.facing = if dir > 0.0 {
+                    Facing::Right
+                } else {
+                    Facing::Left
+                };
+                for sign in [-1.0, 1.0] {
+                    out.overlay.tail_flick = sign;
+                    out.overlay.ear_twitch = sign;
+                    out.overlay.head_yaw = sign;
+                    if let Some(hold) = &mut out.hold {
+                        hold.swing_angle = 1.2 * sign;
+                        hold.limb_lag = dir;
+                    } else {
+                        out.overlay.tracking.head = Point::new(dir * 0.475, -0.88);
+                        out.overlay.tracking.eyes = out.overlay.tracking.head;
+                    }
+                    for phase in [0.0, 0.17, 0.416, 0.5, 0.75] {
+                        out.phase = phase;
+                        let b = build(&out).bounding_box;
+                        let limit = config.size_px + 0.0001;
+                        assert!(
+                            b.x >= -0.0001
+                                && b.y >= -0.0001
+                                && b.right() <= limit
+                                && b.bottom() <= limit,
+                            "{design:?} {kind:?} {phase} {sign} {b:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    let mask = |i: usize| {
+        looks[i]
+            .1
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|px| px[3] > 127)
+            .collect::<Vec<_>>()
+    };
+    for a in [0, 3, 6] {
+        for b in [0, 3, 6] {
+            if a >= b {
+                continue;
+            }
+            let delta = mask(a)
+                .into_iter()
+                .zip(mask(b))
+                .filter(|(l, r)| l != r)
+                .count();
+            assert!(
+                delta > 500,
+                "{:?} and {:?} differ in only {delta} silhouette pixels",
+                looks[a].0,
+                looks[b].0
+            );
+        }
+    }
+}
+
+#[test]
+fn foot_contacts_match_each_species_stride_on_both_sides() {
+    use pet_render::{build_frame_with_look, PetLook};
+    let appearance = CatAppearance::default();
+    let mut worst = 0.0_f32;
+    for design in PetLook::ALL {
+        for size_px in [160.0, 240.0, 320.0] {
+            let config = PetConfig {
+                species: design.species(),
+                size_px,
+                ..Default::default()
+            };
+            let body = config.species.body_profile(size_px);
+            for kind in [ActionKind::Walk, ActionKind::Run, ActionKind::Stalk] {
+                for direction in [-1.0, 1.0] {
+                    for half in 0..2 {
+                        let mut anchors = Vec::new();
+                        for n in 0..30 {
+                            let phase = (n + half * 30) as f32 / 60.0;
+                            let mut out = step(kind, phase);
+                            out.facing = if direction > 0.0 {
+                                Facing::Right
+                            } else {
+                                Facing::Left
+                            };
+                            let built =
+                                build_frame_with_look(&out, &config, &appearance, Some(design));
+                            let planted = paw_positions(&built)[half];
+                            assert!((planted - built.foot_contact_x.unwrap()).abs() < 0.001);
+                            anchors.push(planted + phase * body.stride_for(kind) * direction);
+                        }
+                        let delta = anchors.iter().copied().fold(f32::MIN, f32::max)
+                            - anchors.iter().copied().fold(f32::MAX, f32::min);
+                        worst = worst.max(delta);
+                        assert!(delta <= 2.0, "{design:?} {kind:?} {size_px} {half} {delta}");
+                    }
+                }
+            }
+        }
+    }
+    println!("max planted paw drift over all presets: {worst:.5}px");
+}

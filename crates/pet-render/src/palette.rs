@@ -11,6 +11,11 @@ pub struct Color {
 }
 
 impl Color {
+    pub(crate) const fn rgb(value: u32) -> Self {
+        let [_, r, g, b] = value.to_be_bytes();
+        Self { r, g, b, a: 1.0 }
+    }
+
     pub fn parse(text: &str) -> Option<Self> {
         if let Some(hex) = text.strip_prefix('#') {
             if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -111,7 +116,7 @@ measures!(StrideShape {
 });
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct CatAppearance {
+pub struct PetAppearance {
     pub name: String,
     pub colors: Palette,
     pub body: BodyShape,
@@ -120,7 +125,10 @@ pub struct CatAppearance {
     pub stride: StrideShape,
 }
 
-impl CatAppearance {
+/// Retained for callers that supply a custom cat profile.
+pub type CatAppearance = PetAppearance;
+
+impl PetAppearance {
     pub fn from_json(json: &str) -> Result<Self, String> {
         let appearance: Self = serde_json::from_str(json).map_err(|e| e.to_string())?;
         let valid = appearance.body.valid()
@@ -135,7 +143,7 @@ impl CatAppearance {
     }
 }
 
-impl Default for CatAppearance {
+impl Default for PetAppearance {
     fn default() -> Self {
         Self::from_json(DEFAULT_PROFILE).expect("embedded cat profile is valid")
     }
