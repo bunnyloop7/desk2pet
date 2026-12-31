@@ -30,7 +30,7 @@ fn arc_points(cx: f32, cy: f32, rx: f32, ry: f32, start: f32, end: f32, steps: u
         .collect()
 }
 
-fn outline(shape: &ShapePrimitive) -> (Contour, bool, Style) {
+pub(crate) fn outline(shape: &ShapePrimitive) -> (Contour, bool, Style) {
     match shape {
         ShapePrimitive::Capsule {
             x1,

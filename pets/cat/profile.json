@@ -1,39 +1,39 @@
 {
   "name": "cat",
   "colors": {
-    "body": "#FFF4E4",
-    "accent": "#F6AE5C",
-    "outline": "#46313B",
-    "blush": "#FF9B91",
-    "eyes": "#302934",
-    "paw_pad": "#FFB7A6",
-    "shadow": "rgba(38, 28, 22, 0.18)"
+    "body": "#323143",
+    "accent": "#FFF4E4",
+    "outline": "#211F30",
+    "blush": "#FC958B",
+    "eyes": "#FFD481",
+    "paw_pad": "#E98183",
+    "shadow": "rgba(34, 25, 53, 0.23)"
   },
   "body": {
-    "torso_rx": 0.199,
-    "torso_ry": 0.19,
-    "head_rx": 0.27,
-    "head_ry": 0.20,
+    "torso_rx": 0.203,
+    "torso_ry": 0.193,
+    "head_rx": 0.272,
+    "head_ry": 0.203,
     "leg_length": 0.2,
-    "leg_radius": 0.061,
-    "paw_radius": 0.061,
-    "outline_width": 0.016
+    "leg_radius": 0.066,
+    "paw_radius": 0.064,
+    "outline_width": 0.011
   },
   "ears": {
-    "offset_x": 0.151,
-    "offset_y": 0.114,
-    "half_width": 0.10,
-    "height": 0.16
+    "offset_x": 0.146,
+    "offset_y": 0.111,
+    "half_width": 0.095,
+    "height": 0.187
   },
   "tail": {
-    "segment_length": 0.107,
-    "radius": 0.057
+    "segment_length": 0.137,
+    "radius": 0.038
   },
   "stride": {
     "front_anchor": 0.66,
     "back_anchor": 0.34,
-    "walk_lift": 0.035,
-    "run_lift": 0.075,
+    "walk_lift": 0.056,
+    "run_lift": 0.08,
     "run_reach": 0.05
   }
 }

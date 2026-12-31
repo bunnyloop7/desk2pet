@@ -448,3 +448,34 @@ fn ears_paws_and_tail_stay_inside_the_sprite_during_motion() {
         }
     }
 }
+
+#[test]
+fn eyes_and_silhouette_remain_readable_at_small_sizes() {
+    for action in [ActionKind::Walk, ActionKind::Sit, ActionKind::LookAt] {
+        for facing in [Facing::Left, Facing::Right] {
+            let mut out = step(action, 0.35);
+            out.facing = facing;
+            let cat = frame(&out);
+            let side = 96;
+            let image = rasterize_frame(&cat, side, side);
+            let mut gold = [0; 2];
+            let mut rim = 0;
+            let center = part(&cat, PartKind::FaceOverlay).x / cat.size_px * side as f32;
+            for (index, &[r, g, b, a]) in image.data.as_chunks::<4>().0.iter().enumerate() {
+                let x = (index % side as usize) as f32;
+                let y = (index / side as usize) as f32;
+                if a > 200 && r > 215 && g > 154 && b < 152 {
+                    gold[usize::from(x > center)] += 1;
+                }
+                if y < side as f32 * 0.65 && a > 180 && r > 230 && g > 225 && b > 220 {
+                    rim += 1;
+                }
+            }
+            assert!(
+                gold.into_iter().all(|n| n >= 5),
+                "{action:?} {facing:?}: {gold:?}"
+            );
+            assert!(rim > 60, "{action:?} {facing:?}: {rim}");
+        }
+    }
+}
