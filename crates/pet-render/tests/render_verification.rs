@@ -400,3 +400,51 @@ fn profile_is_validated() {
     assert!(CatAppearance::from_json("{}").is_err());
     assert!(CatAppearance::from_json(&json.replace("#FFF4E4", "cream")).is_err());
 }
+
+#[test]
+fn ears_paws_and_tail_stay_inside_the_sprite_during_motion() {
+    let appearance = CatAppearance::default();
+    for size_px in [160.0, 240.0, 320.0] {
+        let config = PetConfig {
+            size_px,
+            ..PetConfig::default()
+        };
+        let check = |out: &StepOutput| {
+            let bounds = build_frame(out, &config, &appearance).bounding_box;
+            let error = size_px * f32::EPSILON * 2.0;
+            assert!(
+                bounds.x >= -error
+                    && bounds.y >= -error
+                    && bounds.right() <= size_px + error
+                    && bounds.bottom() <= size_px + error,
+                "{:?} {:?} {size_px} {bounds:?}",
+                out.action,
+                out.facing
+            );
+        };
+        for facing in [Facing::Left, Facing::Right] {
+            for kind in ActionKind::ALL {
+                for sign in [-1.0, 1.0] {
+                    for phase in [0.0, 0.25, 0.5, 0.75] {
+                        let mut out = step(kind, phase);
+                        out.facing = facing;
+                        out.overlay.ear_twitch = sign;
+                        out.overlay.tail_flick = sign;
+                        out.overlay.head_yaw = sign;
+                        check(&out);
+                    }
+                    if kind.is_held() {
+                        for lag in [-1.0, 1.0] {
+                            let mut out = held(kind, 1.6);
+                            out.facing = facing;
+                            let hold = out.hold.as_mut().unwrap();
+                            hold.swing_angle = sign * 1.2;
+                            hold.limb_lag = lag;
+                            check(&out);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
