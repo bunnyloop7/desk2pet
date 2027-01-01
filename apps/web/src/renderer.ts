@@ -57,11 +57,11 @@ export class Renderer {
     return this.draws.length;
   }
 
-  draw({ step, frame }: Rendered): boolean {
-    const size = frame.size_px;
-    const x = step.position.x - size / 2;
-    const y = step.position.y - size * (1 - GROUND_OFFSET);
-    const key = step.visible ? JSON.stringify([x, y, frame.parts]) : 'hidden';
+  draw(result: Rendered): boolean {
+    const pets = [...(result.others ?? [])];
+    pets.splice(result.focus ?? 0, 0, result);
+    const key = result.step.visible ? JSON.stringify(pets.map(({ step, frame }) =>
+      [step.position, frame.size_px, frame.parts])) : 'hidden';
     if (key === this.last) return false;
     this.last = key;
     this.draws.push(performance.now());
@@ -70,10 +70,14 @@ export class Renderer {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     ctx.restore();
-    if (!step.visible) return true;
+    if (!result.step.visible) return true;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    for (const part of [...frame.parts].sort((a, b) => a.z_index - b.z_index)) this.part(part, x, y);
+    for (const { step, frame } of pets) {
+      const x = step.position.x - frame.size_px / 2;
+      const y = step.position.y - frame.size_px * (1 - GROUND_OFFSET);
+      for (const part of [...frame.parts].sort((a, b) => a.z_index - b.z_index)) this.part(part, x, y);
+    }
     ctx.globalAlpha = 1;
     return true;
   }

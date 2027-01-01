@@ -28,6 +28,9 @@ pub trait NativeShell: PlatformBackend {
     fn cursor_poll_hz(&self) -> u16;
     fn next_check_in(&self) -> Option<Duration>;
     fn frames_rendered(&self) -> u64;
+    fn visible_pictures(&self) -> usize {
+        1
+    }
     fn settings_requests(&self) -> u64;
     fn activate_pet_button(&self, _index: usize) -> bool {
         false
@@ -417,6 +420,32 @@ fn smoke_in<S: NativeShell>(
             }
         }
         size_slider = true;
+    }
+    use crate::backend::MenuAction;
+    if host.backend().visible_pictures() == 0 {
+        host.queue_menu(MenuAction::SummonPet);
+        host.tick(clock(host.backend(), started));
+    }
+    let baseline = host.backend().frames_rendered();
+    for look in pet_render::PetLook::ALL
+        .into_iter()
+        .skip(2)
+        .take(pet_core::MAX_PETS - 1)
+    {
+        host.queue_menu(MenuAction::AddFriend(look));
+    }
+    host.tick(clock(host.backend(), started));
+    if host.backend().visible_pictures() != pet_core::MAX_PETS
+        || host.backend().frames_rendered() < baseline + (pet_core::MAX_PETS - 1) as u64
+    {
+        return Err("missing companion frames".into());
+    }
+    for _ in 1..pet_core::MAX_PETS {
+        host.queue_menu(MenuAction::RemoveFriend);
+    }
+    host.tick(clock(host.backend(), started));
+    if host.backend().visible_pictures() != 1 {
+        return Err("companion panels still visible".into());
     }
     let elapsed_ms = started.elapsed().as_millis() as u64;
     let displays = host.backend_mut().query_displays().len();

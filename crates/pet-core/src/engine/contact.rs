@@ -13,7 +13,9 @@ impl PetEngine {
         }) else {
             return;
         };
-        let window = self.windows.iter().find(|w| w.id == id).unwrap();
+        let Some(window) = self.windows.iter().find(|w| w.id == id) else {
+            return;
+        };
         let perch = Perch {
             window_id: id,
             bounds: window.bounds,
@@ -21,8 +23,8 @@ impl PetEngine {
         };
         let priority = InterruptPriority::Summon;
         let (start, act) = if hanging {
-            let low = edge.span_start + size * 0.40;
-            let high = edge.span_end - size * 0.40;
+            let low = edge.span_start + size * 0.45;
+            let high = edge.span_end - size * 0.45;
             let distance = size * 1.20;
             if high - low < distance {
                 return;

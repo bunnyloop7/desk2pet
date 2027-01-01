@@ -3,7 +3,7 @@ use std::ptr::{null_mut, NonNull};
 
 use pet_core::{
     DisplayInfo, FullscreenSignal, GrabZone, InputEvent, PerchSurface, PetCommand, PetConfig,
-    PetEngine, PetInput, Point, Rect, StepOutput, TrackedWindowEvent, WindowSnapshot,
+    PetGroup, PetInput, Point, Rect, StepOutput, TrackedWindowEvent, WindowSnapshot,
     WindowsFullscreenSignal,
 };
 use pet_render::{build_frame_with_look, PetAppearance, PetLook, PetVisualFrame};
@@ -17,7 +17,8 @@ const ERR_ARGUMENT: i32 = -1;
 const ERR_PANIC: i32 = -2;
 
 pub struct D2pHandle {
-    engine: PetEngine,
+    engine: PetGroup,
+    friends: Vec<PetLook>,
     displays: Vec<DisplayInfo>,
     look: Option<PetLook>,
     appearance: PetAppearance,
@@ -84,6 +85,7 @@ struct Input {
     summon: bool,
     hide: bool,
     commands: Vec<PetCommand>,
+    together: Option<pet_core::Together>,
 }
 
 impl Default for Input {
@@ -107,6 +109,7 @@ impl Default for Input {
             summon: false,
             hide: false,
             commands: Vec::new(),
+            together: None,
         }
     }
 }
@@ -141,11 +144,25 @@ struct Rendered<'a> {
     step: StepOutput,
     frame: PetVisualFrame,
     debug: Debug<'a>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    others: Vec<Companion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    focus: Option<usize>,
+}
+
+#[derive(Serialize)]
+struct Companion {
+    step: StepOutput,
+    frame: PetVisualFrame,
 }
 
 #[derive(Serialize)]
 struct Debug<'a> {
     grab_zone: Option<GrabZone>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    contact: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    support: Option<Point>,
     surfaces: &'a [PerchSurface],
     #[serde(skip_serializing_if = "Option::is_none")]
     inspection: Option<(Point, f32)>,
@@ -170,7 +187,22 @@ unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
 struct RenderConfig {
     #[serde(flatten)]
     pet: PetConfig,
+    #[serde(default)]
+    friends: Vec<PetLook>,
     look: Option<PetLook>,
+}
+
+fn new_group(
+    seed: u64,
+    config: PetConfig,
+    displays: Vec<DisplayInfo>,
+    friends: &[PetLook],
+) -> PetGroup {
+    let mut group = PetGroup::new(seed, config, displays);
+    for look in friends {
+        group.add(look.species());
+    }
+    group
 }
 
 fn parse_config(json: &[u8]) -> Option<RenderConfig> {
@@ -178,6 +210,9 @@ fn parse_config(json: &[u8]) -> Option<RenderConfig> {
         return Some(RenderConfig::default());
     }
     let mut config: RenderConfig = serde_json::from_slice(json).ok()?;
+    if config.friends.len() >= pet_core::MAX_PETS {
+        return None;
+    }
     if let Some(look) = config.look {
         config.pet.species = look.species();
     }
@@ -188,19 +223,47 @@ fn parse_config(json: &[u8]) -> Option<RenderConfig> {
 
 fn render(handle: &mut D2pHandle, json: &[u8]) -> Result<Vec<u8>, String> {
     let input: Input = serde_json::from_slice(json).map_err(|e| e.to_string())?;
-    let step = handle.engine.step(&input.into());
-    let frame = build_frame_with_look(
-        &step,
-        handle.engine.config(),
-        &handle.appearance,
-        handle.look,
-    );
+    if let Some(kind) = input.together {
+        handle.engine.gather(kind);
+    }
+    let group = handle.engine.step(&input.into());
+    let pets = handle.engine.pets();
+    let mut all: Vec<_> = group
+        .pets
+        .into_iter()
+        .enumerate()
+        .map(|(i, step)| {
+            let look = if i == 0 {
+                handle.look
+            } else {
+                Some(handle.friends[i - 1])
+            };
+            let frame = build_frame_with_look(&step, pets[i].config(), &handle.appearance, look);
+            Companion { step, frame }
+        })
+        .collect();
+    let Companion { step, frame } = all.remove(group.focus);
+    let current = &pets[group.focus];
     let debug = Debug {
-        grab_zone: handle.engine.held_zone(),
-        surfaces: handle.engine.surfaces(),
-        inspection: handle.engine.inspection(),
+        grab_zone: current.held_zone(),
+        surfaces: current.surfaces(),
+        inspection: pets.iter().find_map(|pet| pet.inspection()),
+        support: pets.iter().find_map(|pet| pet.support_point()),
+        contact: match step.overlay.variation {
+            pet_core::MotionVariant::Push => Some("push"),
+            pet_core::MotionVariant::Traverse => Some("traverse"),
+            _ => None,
+        },
     };
-    serde_json::to_vec(&Rendered { step, frame, debug }).map_err(|e| e.to_string())
+    let focus = (!all.is_empty()).then_some(group.focus);
+    serde_json::to_vec(&Rendered {
+        step,
+        frame,
+        debug,
+        others: all,
+        focus,
+    })
+    .map_err(|e| e.to_string())
 }
 
 fn failure(error: &str) -> Vec<u8> {
@@ -270,7 +333,8 @@ pub unsafe extern "C" fn d2p_engine_new(
             serde_json::from_slice(displays).ok()?
         };
         Some(Box::into_raw(Box::new(D2pHandle {
-            engine: PetEngine::new(seed, config.pet, displays.clone()),
+            engine: new_group(seed, config.pet, displays.clone(), &config.friends),
+            friends: config.friends,
             look: config.look,
             displays,
             appearance: PetAppearance::default(),
@@ -327,7 +391,20 @@ pub unsafe extern "C" fn d2p_engine_update_config_json(
     };
     catch_unwind(AssertUnwindSafe(|| match parse_config(json) {
         Some(config) => {
+            let shared = handle
+                .friends
+                .iter()
+                .zip(&config.friends)
+                .take_while(|(a, b)| a == b)
+                .count();
+            for _ in shared..handle.friends.len() {
+                handle.engine.remove_last();
+            }
             handle.engine.set_config(config.pet);
+            for look in &config.friends[shared..] {
+                handle.engine.add(look.species());
+            }
+            handle.friends = config.friends;
             handle.look = config.look;
             OK
         }
@@ -345,7 +422,7 @@ pub unsafe extern "C" fn d2p_engine_reset(handle: *mut D2pHandle, seed: u64) -> 
     };
     catch_unwind(AssertUnwindSafe(|| {
         let config = handle.engine.config().clone();
-        handle.engine = PetEngine::new(seed, config, handle.displays.clone());
+        handle.engine = new_group(seed, config, handle.displays.clone(), &handle.friends);
         OK
     }))
     .unwrap_or(ERR_PANIC)

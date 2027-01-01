@@ -57,6 +57,7 @@ export type PetLook = (typeof PET_LOOKS)[number];
 
 export interface PetConfig {
   look?: PetLook;
+  friends?: PetLook[];
   activity_range: 'quiet' | 'normal' | 'free';
   liveliness: 'quiet' | 'normal' | 'active';
   size_px: number;
@@ -82,6 +83,7 @@ export interface PetInput {
   summon?: boolean;
   hide?: boolean;
   commands?: PetCommand[];
+  together?: 'Look' | 'Sit' | 'Sleep';
 }
 
 export interface StepOutput {
@@ -124,7 +126,11 @@ export interface Part {
 export interface Rendered {
   step: StepOutput;
   frame: { size_px: number; parts: Part[]; bounding_box: Rect };
+  others?: Pick<Rendered, 'step' | 'frame'>[];
+  focus?: number;
   debug: {
+    support?: Point;
+    contact?: 'push' | 'traverse';
     grab_zone: GrabZone | null;
     inspection?: [Point, number];
     surfaces: { window_id: number | null; kind: string; span_start: number; span_end: number; anchor_coord: number }[];

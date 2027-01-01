@@ -663,6 +663,10 @@ fn reaches_the_host(platform: PlatformConvention, action: MenuAction) {
             let until = preset.duration_ms().map_or(u64::MAX, |ms| now + ms);
             assert_eq!(stored.timed_hide_until_unix_ms, Some(until));
         }
+        MenuAction::AddFriend(_) => assert_eq!(rig.host.backend().pets.len(), 2),
+        MenuAction::RemoveFriend | MenuAction::Together(_) => {
+            assert_eq!(rig.host.backend().pets.len(), 1)
+        }
         MenuAction::SetLook(look) => {
             assert_eq!(stored.pet.species, look.species());
             assert_eq!(
@@ -1570,5 +1574,39 @@ fn losing_button_state_during_a_drag_cannot_invent_a_click() {
         }
         assert_eq!(output(&rig).position, foot);
         assert_ne!(output(&rig).action, ActionKind::Walk);
+    }
+}
+
+#[test]
+fn companion_menu_is_session_local_and_shared_by_both_platforms() {
+    use pet_core::Together;
+    use pet_render::PetLook;
+    for platform in [MAC, WINDOWS] {
+        let dir = TempDir::new("friends");
+        let mut rig = Rig::start(&dir, mock(platform));
+        for look in [
+            PetLook::Lop,
+            PetLook::Ginger,
+            PetLook::Corgi,
+            PetLook::Snow,
+            PetLook::Dutch,
+        ] {
+            rig.menu(MenuAction::AddFriend(look));
+        }
+        assert_eq!(rig.host.backend().pets.len(), 5);
+        for items in [rig.host.context_menu(), rig.host.tray_menu(rig.clock())] {
+            let opts = actions(&items);
+            assert!(!opts.contains(&MenuAction::AddFriend(PetLook::Lop)));
+            assert!(opts.contains(&MenuAction::Together(Together::Sleep)));
+        }
+        rig.menu(MenuAction::Together(Together::Sleep));
+        rig.run(3000);
+        assert!(rig.host.backend().pets.iter().all(|s| s.asleep));
+        rig.menu(MenuAction::TimedHide(HidePreset::UntilSummoned));
+        assert!(rig.host.backend().pets.iter().all(|s| !s.visible));
+        rig.menu(MenuAction::RemoveFriend);
+        assert_eq!(rig.host.backend().pets.len(), 4);
+        rig.menu(MenuAction::SummonPet);
+        assert!(rig.host.backend().pets.iter().all(|s| s.visible));
     }
 }

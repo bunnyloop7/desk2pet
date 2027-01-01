@@ -102,6 +102,35 @@ fn pet_menu(settings: &AppSettings) -> MenuItem {
     MenuItem::submenu(text(settings.locale, Message::ChoosePet), choices)
 }
 
+pub(crate) fn friend_menu(settings: &AppSettings, count: usize) -> Vec<MenuItem> {
+    use pet_core::{Together, MAX_PETS};
+    let label = |key| text(settings.locale, key);
+    let mut items = Vec::new();
+    if count < MAX_PETS {
+        let mut add = pet_menu(settings);
+        add.label = format!("{} ({count}/{MAX_PETS})", label(Message::AddFriend));
+        for (item, look) in add.children.iter_mut().zip(PetLook::ALL) {
+            item.action = Some(MenuAction::AddFriend(look));
+            item.checked = false;
+        }
+        items.push(add);
+    }
+    if count > 1 {
+        for (name, kind) in [
+            (Message::TogetherSit, Together::Sit),
+            (Message::TogetherLook, Together::Look),
+            (Message::TogetherSleep, Together::Sleep),
+        ] {
+            items.push(MenuItem::action(label(name), MenuAction::Together(kind)));
+        }
+        items.push(MenuItem::action(
+            label(Message::RemoveFriend),
+            MenuAction::RemoveFriend,
+        ));
+    }
+    items
+}
+
 fn size_menu(settings: &AppSettings) -> MenuItem {
     let selected = settings.pet.size_px.round() as u32;
     let mut sizes = SIZES.to_vec();

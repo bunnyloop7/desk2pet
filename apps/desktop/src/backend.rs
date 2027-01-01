@@ -68,6 +68,9 @@ pub enum MenuAction {
     Sleep,
     TimedHide(HidePreset),
     SetLook(pet_render::PetLook),
+    AddFriend(pet_render::PetLook),
+    RemoveFriend,
+    Together(pet_core::Together),
     SetActivityRange(ActivityRange),
     SetLiveliness(Liveliness),
     PinDisplay(Option<String>),
@@ -117,6 +120,20 @@ pub trait PlatformBackend {
         hide: Option<&str>,
     ) -> HotkeyRegistrationResult;
     fn apply_frame(&mut self, output: &StepOutput, frame: Option<&PetVisualFrame>);
+    fn resize_group(&mut self, _count: usize) -> bool {
+        true
+    }
+    fn apply_slot(
+        &mut self,
+        _slot: usize,
+        focus: bool,
+        output: &StepOutput,
+        frame: Option<&PetVisualFrame>,
+    ) {
+        if focus {
+            self.apply_frame(output, frame);
+        }
+    }
     fn set_capture_exclusion(&mut self, enabled: bool);
     fn open_settings_window(&mut self);
     fn settings_active(&self) -> bool {

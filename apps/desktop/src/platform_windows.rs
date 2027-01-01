@@ -58,12 +58,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     HWND_TOPMOST, IDC_HAND, IDI_APPLICATION, LWA_ALPHA, MA_NOACTIVATE, MF_CHECKED, MF_GRAYED,
     MF_POPUP, MF_STRING, MONITORINFOF_PRIMARY, MSG, MWMO_INPUTAVAILABLE, OBJID_WINDOW,
     PBT_APMRESUMEAUTOMATIC, PM_REMOVE, QS_ALLINPUT, SM_SWAPBUTTON, SPI_GETCLIENTAREAANIMATION,
-    SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    ULW_ALPHA, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
-    WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_HOTKEY,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NULL, WM_POWERBROADCAST,
-    WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, ULW_ALPHA, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_DISPLAYCHANGE, WM_ENDSESSION,
+    WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NULL,
+    WM_POWERBROADCAST, WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_APPWINDOW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 use crate::backend::{
@@ -733,7 +733,7 @@ impl Panel {
                 rect.y,
                 rect.width,
                 rect.height,
-                SWP_NOACTIVATE,
+                SWP_NOACTIVATE | if self.shown { SWP_NOZORDER } else { 0 },
             );
         }
     }
@@ -1009,15 +1009,42 @@ impl Drop for Watched {
     }
 }
 
-pub struct WindowsBackend {
+struct Picture {
     picture: Panel,
+    gate: RenderGate,
+    surface: Option<Surface>,
+}
+impl Picture {
+    fn new() -> Result<Self, String> {
+        let picture = Panel::new(&wide("Desk2petWindow"), WS_EX_TRANSPARENT)?;
+        Ok(Self {
+            picture,
+            surface: None,
+            gate: RenderGate::default(),
+        })
+    }
+    fn draw(&mut self, frame: &PetVisualFrame, side: u32, offset: [f32; 2]) -> bool {
+        if self
+            .surface
+            .as_ref()
+            .is_none_or(|surface| surface.side != side)
+        {
+            self.surface = Surface::new(side);
+        }
+        let window = self.picture.window;
+        self.surface
+            .as_mut()
+            .is_some_and(|surface| surface.present(window, frame, offset))
+    }
+}
+
+pub struct WindowsBackend {
+    pictures: Vec<Picture>,
     input: Panel,
     tray: Tray,
-    surface: Option<Surface>,
     front_hook: HWINEVENTHOOK,
     layout: Layout,
     announced: Vec<DisplayInfo>,
-    gate: RenderGate,
     hotkeys: Vec<i32>,
     clock: Instant,
     environment: Option<(Instant, PlatformEnvironment)>,
@@ -1051,7 +1078,7 @@ impl WindowsBackend {
             class.lpszClassName = class_name.as_ptr();
             RegisterClassExW(&class);
         }
-        let picture = Panel::new(&class_name, WS_EX_TRANSPARENT)?;
+        let picture = Picture::new()?;
         let input = Panel::new(&class_name, 0)?;
         let tray = Tray::new(&class_name)?;
         let front_hook = unsafe {
@@ -1067,14 +1094,13 @@ impl WindowsBackend {
             )
         };
         Ok(Self {
-            picture,
+            pictures: vec![picture],
             input,
             tray,
-            surface: None,
             front_hook,
             announced: layout.displays.clone(),
             layout,
-            gate: RenderGate::default(),
+
             hotkeys: Vec::new(),
             clock: Instant::now(),
             environment: None,
@@ -1092,24 +1118,10 @@ impl WindowsBackend {
         })
     }
 
-    fn draw(&mut self, frame: &PetVisualFrame, side: u32, offset: [f32; 2]) -> bool {
-        if self
-            .surface
-            .as_ref()
-            .is_none_or(|surface| surface.side != side)
-        {
-            self.surface = Surface::new(side);
-        }
-        let window = self.picture.window;
-        self.surface
-            .as_mut()
-            .is_some_and(|surface| surface.present(window, frame, offset))
-    }
-
     fn unregister_hotkeys(&mut self) {
         for id in self.hotkeys.drain(..) {
             unsafe {
-                UnregisterHotKey(self.picture.window, id);
+                UnregisterHotKey(self.pictures[0].picture.window, id);
             }
         }
     }
@@ -1120,7 +1132,7 @@ impl WindowsBackend {
         };
         let registered = unsafe {
             RegisterHotKey(
-                self.picture.window,
+                self.pictures[0].picture.window,
                 id,
                 shortcut.windows_modifiers() | MOD_NOREPEAT,
                 shortcut.windows_key_code(),
@@ -1287,17 +1299,44 @@ impl PlatformBackend for WindowsBackend {
         }
     }
 
+    fn resize_group(&mut self, count: usize) -> bool {
+        self.pictures.truncate(count);
+        while self.pictures.len() < count {
+            let Ok(picture) = Picture::new() else {
+                return false;
+            };
+            unsafe {
+                SetWindowDisplayAffinity(picture.picture.window, self.affinity);
+            }
+            self.pictures.push(picture);
+        }
+        true
+    }
     fn apply_frame(&mut self, output: &StepOutput, frame: Option<&PetVisualFrame>) {
-        self.poll_hz = output.cursor_poll_hz;
-        if !output.input_window_enabled && take_capture() {
+        self.apply_slot(0, true, output, frame);
+    }
+    fn apply_slot(
+        &mut self,
+        index: usize,
+        focus: bool,
+        output: &StepOutput,
+        frame: Option<&PetVisualFrame>,
+    ) {
+        if focus {
+            self.poll_hz = output.cursor_poll_hz;
+        }
+        let picture = &mut self.pictures[index];
+        if focus && !output.input_window_enabled && take_capture() {
             unsafe {
                 ReleaseCapture();
             }
         }
         let Some(frame) = frame.filter(|_| output.visible) else {
-            self.input.hide();
-            self.picture.hide();
-            self.gate.reset();
+            if focus {
+                self.input.hide();
+            }
+            picture.picture.hide();
+            picture.gate.reset();
             return;
         };
         let scale = self.layout.scale_of(&output.display_id);
@@ -1312,15 +1351,18 @@ impl PlatformBackend for WindowsBackend {
         } else {
             [0.0; 2]
         };
-        if self.gate.admit_at(output, frame, side, offset) {
-            if self.draw(frame, side, offset) {
+        if picture.gate.admit_at(output, frame, side, offset) {
+            if picture.draw(frame, side, offset) {
                 self.frames += 1;
             } else {
-                self.gate.reset();
+                picture.gate.reset();
             }
         }
-        self.picture.place(rect);
-        self.picture.show();
+        picture.picture.place(rect);
+        picture.picture.show();
+        if !focus {
+            return;
+        }
         if output.input_window_enabled {
             self.input.place(self.layout.pixels(
                 hit_rect(output.position, frame.size_px),
@@ -1341,7 +1383,9 @@ impl PlatformBackend for WindowsBackend {
         };
         unsafe {
             self.affinity = affinity;
-            SetWindowDisplayAffinity(self.picture.window, affinity);
+            for picture in &self.pictures {
+                SetWindowDisplayAffinity(picture.picture.window, affinity);
+            }
             SetWindowDisplayAffinity(self.input.window, affinity);
             self.hint = None;
         }
@@ -1373,13 +1417,17 @@ impl PlatformBackend for WindowsBackend {
     }
 
     fn invalidate_surface(&mut self) {
-        self.gate.reset();
-        self.picture.refresh();
+        for picture in &mut self.pictures {
+            picture.gate.reset();
+            picture.picture.refresh();
+        }
         self.input.refresh();
         if let Some(hint) = &mut self.hint {
             hint.panel.refresh();
         }
-        self.surface = None;
+        for picture in &mut self.pictures {
+            picture.surface = None;
+        }
     }
 
     fn open_settings_window(&mut self) {
@@ -1520,7 +1568,7 @@ impl NativeShell for WindowsBackend {
     const NAME: &'static str = "windows";
 
     fn waker(&self) -> Box<dyn Fn() + Send> {
-        let window = self.picture.window as usize;
+        let window = self.pictures[0].picture.window as usize;
         Box::new(move || unsafe {
             PostMessageW(window as HWND, WM_APP, 0, 0);
         })
@@ -1576,6 +1624,10 @@ impl NativeShell for WindowsBackend {
             .filter(|_| moved)
             .map(|watched| until(Some(watched.sampled), MOVE_SAMPLE_MIN));
         Some(pending.map_or(notification, |pending| pending.min(notification)))
+    }
+
+    fn visible_pictures(&self) -> usize {
+        self.pictures.iter().filter(|p| p.picture.shown).count()
     }
 
     fn frames_rendered(&self) -> u64 {

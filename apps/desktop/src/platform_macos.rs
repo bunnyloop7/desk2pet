@@ -1069,16 +1069,52 @@ unsafe fn image(frame: &PetVisualFrame, side: u32, offset: [f32; 2]) -> Option<O
     ))
 }
 
+struct Picture {
+    picture: Panel,
+    gate: RenderGate,
+    layer: Id,
+}
+impl Picture {
+    fn new() -> Result<Self, String> {
+        let _pool = Pool::new();
+        unsafe {
+            let picture = Panel::new(true)?;
+            let layer: Id = msg!(class(c"CALayer"), c"layer"; Id);
+            let view: Id = msg!(picture.window, c"contentView"; Id);
+            msg!(view, c"setLayer:", layer => Id; ());
+            msg!(view, c"setWantsLayer:", true => bool; ());
+            Ok(Self {
+                picture,
+                layer,
+                gate: RenderGate::default(),
+            })
+        }
+    }
+    fn draw(&mut self, frame: &PetVisualFrame, side: u32, scale: f32, offset: [f32; 2]) -> bool {
+        unsafe {
+            let Some(image) = image(frame, side, offset) else {
+                return false;
+            };
+            let transaction = class(c"CATransaction");
+            msg!(transaction, c"begin"; ());
+            msg!(transaction, c"setDisableActions:", true => bool; ());
+            msg!(self.layer, c"setContentsScale:", f64::from(scale) => f64; ());
+            msg!(self.layer, c"setContents:", image.0 => CfRef; ());
+            msg!(transaction, c"commit"; ());
+            msg!(transaction, c"flush"; ());
+        }
+        true
+    }
+}
+
 pub struct MacBackend {
     observer: Id,
-    picture: Panel,
+    pictures: Vec<Picture>,
     input: Panel,
-    layer: Id,
     menu_target: Id,
     status: Option<Id>,
     displays: Vec<DisplayInfo>,
     announced: Vec<DisplayInfo>,
-    gate: RenderGate,
     hotkeys: Vec<*mut c_void>,
     hotkey_handler: *mut c_void,
     clock: Instant,
@@ -1107,7 +1143,7 @@ impl MacBackend {
             if displays.is_empty() {
                 return Err("no displays found".to_string());
             }
-            let picture = Panel::new(true)?;
+            let picture = Picture::new()?;
             let input = Panel::new(true)?;
             let input_view: Id = msg!(
                 msg!(input_view_class(), c"alloc"; Id),
@@ -1121,20 +1157,15 @@ impl MacBackend {
             }
             msg!(input.window, c"setContentView:", input_view => Id; ());
             msg!(input_view, c"release"; ());
-            let layer: Id = msg!(class(c"CALayer"), c"layer"; Id);
-            let view: Id = msg!(picture.window, c"contentView"; Id);
-            msg!(view, c"setLayer:", layer => Id; ());
-            msg!(view, c"setWantsLayer:", true => bool; ());
             Ok(Self {
                 observer: observe(),
-                picture,
+                pictures: vec![picture],
                 input,
-                layer,
                 menu_target,
                 status: None,
                 announced: displays.clone(),
                 displays,
-                gate: RenderGate::default(),
+
                 hotkeys: Vec::new(),
                 hotkey_handler: null_mut(),
                 clock: Instant::now(),
@@ -1157,22 +1188,6 @@ impl MacBackend {
             .find(|d| d.display_id == display_id)
             .or_else(|| self.displays.iter().find(|d| d.is_primary))
             .map_or(1.0, |d| d.scale_factor)
-    }
-
-    fn draw(&mut self, frame: &PetVisualFrame, side: u32, scale: f32, offset: [f32; 2]) -> bool {
-        unsafe {
-            let Some(image) = image(frame, side, offset) else {
-                return false;
-            };
-            let transaction = class(c"CATransaction");
-            msg!(transaction, c"begin"; ());
-            msg!(transaction, c"setDisableActions:", true => bool; ());
-            msg!(self.layer, c"setContentsScale:", f64::from(scale) => f64; ());
-            msg!(self.layer, c"setContents:", image.0 => CfRef; ());
-            msg!(transaction, c"commit"; ());
-            msg!(transaction, c"flush"; ());
-        }
-        true
     }
 
     fn unregister_hotkeys(&mut self) {
@@ -1354,16 +1369,42 @@ impl PlatformBackend for MacBackend {
         }
     }
 
+    fn resize_group(&mut self, count: usize) -> bool {
+        self.pictures.truncate(count);
+        while self.pictures.len() < count {
+            let Ok(picture) = Picture::new() else {
+                return false;
+            };
+
+            self.pictures.push(picture);
+        }
+        true
+    }
     fn apply_frame(&mut self, output: &StepOutput, frame: Option<&PetVisualFrame>) {
+        self.apply_slot(0, true, output, frame);
+    }
+    fn apply_slot(
+        &mut self,
+        index: usize,
+        focus: bool,
+        output: &StepOutput,
+        frame: Option<&PetVisualFrame>,
+    ) {
         let _pool = Pool::new();
-        self.poll_hz = output.cursor_poll_hz;
+        if focus {
+            self.poll_hz = output.cursor_poll_hz;
+        }
+        let scale = self.scale_of(&output.display_id);
+        let picture = &mut self.pictures[index];
         let Some(frame) = frame.filter(|_| output.visible) else {
-            self.input.hide();
-            self.picture.hide();
-            self.gate.reset();
+            if focus {
+                self.input.hide();
+            }
+            picture.picture.hide();
+            picture.gate.reset();
             return;
         };
-        let scale = self.scale_of(&output.display_id);
+
         let side = raster_side(frame.size_px, scale);
         let mut rect = picture_rect(output.position, frame.size_px);
         let offset = if output.action.is_stride_locked() {
@@ -1374,15 +1415,18 @@ impl PlatformBackend for MacBackend {
         } else {
             [0.0; 2]
         };
-        if self.gate.admit_at(output, frame, side, offset) {
-            if self.draw(frame, side, scale, offset) {
+        if picture.gate.admit_at(output, frame, side, offset) {
+            if picture.draw(frame, side, scale, offset) {
                 self.frames += 1;
             } else {
-                self.gate.reset();
+                picture.gate.reset();
             }
         }
-        self.picture.place(rect);
-        self.picture.show();
+        picture.picture.place(rect);
+        picture.picture.show();
+        if !focus {
+            return;
+        }
         if output.input_window_enabled {
             self.input.place(hit_rect(output.position, frame.size_px));
             unsafe {
@@ -1449,8 +1493,10 @@ impl PlatformBackend for MacBackend {
     }
 
     fn invalidate_surface(&mut self) {
-        self.gate.reset();
-        self.picture.refresh();
+        for picture in &mut self.pictures {
+            picture.gate.reset();
+            picture.picture.refresh();
+        }
         self.input.refresh();
         if let Some(hint) = &mut self.hint {
             hint.0.refresh();
@@ -1605,6 +1651,10 @@ impl NativeShell for MacBackend {
         self.fullscreen
             .next
             .map(|at| at.saturating_duration_since(Instant::now()))
+    }
+
+    fn visible_pictures(&self) -> usize {
+        self.pictures.iter().filter(|p| p.picture.shown).count()
     }
 
     fn frames_rendered(&self) -> u64 {

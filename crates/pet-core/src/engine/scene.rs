@@ -105,7 +105,10 @@ impl PetEngine {
     }
 
     fn cue(&self, input: &PetInput) -> Option<Cue> {
-        if self.scene.contact.is_some()
+        if self.turn.background
+            || self.turn.wait
+            || self.turn.window_busy
+            || self.scene.contact.is_some()
             || self.click_through
             || self.config.reduced_motion
             || self.hold.is_some()
@@ -189,6 +192,9 @@ impl PetEngine {
         let redirect = explicit && matches!(self.action, ActionKind::Walk | ActionKind::Run);
         if !(self.action.is_rest() || redirect)
             || self.current_priority() > InterruptPriority::Autonomous
+                && !(cue == Cue::Pointed
+                    && self.action.is_rest()
+                    && self.priority == InterruptPriority::Summon)
             || self.following
             || self.perch_wanted
             || self.scene.cooldown > now

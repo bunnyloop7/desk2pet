@@ -1,0 +1,181 @@
+mod common;
+use common::main_display;
+use pet_core::*;
+
+fn group() -> (PetGroup, PetInput) {
+    let mut g = PetGroup::new(
+        7,
+        PetConfig {
+            size_px: 120.,
+            ..Default::default()
+        },
+        vec![main_display()],
+    );
+    let input = PetInput {
+        now_ms: 1000,
+        local_hour: 14,
+        cursor: Point::new(10., 40.),
+        ..Default::default()
+    };
+    for species in [
+        PetSpecies::Dog,
+        PetSpecies::Rabbit,
+        PetSpecies::Cat,
+        PetSpecies::Dog,
+    ] {
+        assert!(g.add(species));
+    }
+    assert!(!g.add(PetSpecies::Rabbit));
+    (g, input)
+}
+
+#[test]
+fn explicit_groups_share_a_floor_and_keep_their_species() {
+    let (mut g, mut i) = group();
+    let initial = g.step(&i);
+    assert_eq!(initial.pets.len(), 5);
+    for (n, p) in initial.pets.iter().enumerate() {
+        assert!(initial.pets[..n]
+            .iter()
+            .all(|q| q.position.distance_to(p.position) > 100.));
+    }
+    let mut config = g.config().clone();
+    config.size_px = 136.;
+    g.set_config(config);
+    assert_eq!(g.pets()[2].config().species, PetSpecies::Rabbit);
+    for (kind, act) in [
+        (Together::Sit, ActionKind::Sit),
+        (Together::Look, ActionKind::LookAt),
+        (Together::Sleep, ActionKind::Sleep),
+    ] {
+        g.gather(kind);
+        for _ in 0..155 {
+            i.now_ms += 16;
+            g.step(&i);
+        }
+        let out = g.step(&i).pets;
+        assert!((out[2].position.x - 750.).abs() < 0.1);
+        assert!(out.iter().all(|s| s.action == act && s.position.y == 950.));
+        for pair in out.windows(2) {
+            let gap = pair[1].position.x - pair[0].position.x;
+            assert!((gap - 136. * if kind == Together::Sleep { 0.6 } else { 0.9 }).abs() < 0.1);
+        }
+        if kind == Together::Look {
+            assert_eq!(
+                (out[0].facing, out[1].facing),
+                (Facing::Right, Facing::Left)
+            );
+        }
+    }
+    i.hide = true;
+    assert!(g.step(&i).pets.iter().all(|s| !s.visible));
+    g.remove_last();
+    g.add(PetSpecies::Cat);
+    i.hide = false;
+    assert!(g.step(&i).pets.iter().all(|s| !s.visible));
+    i.summon = true;
+    assert!(g.step(&i).pets.iter().all(|s| s.visible));
+}
+
+#[test]
+fn only_the_grabbed_pet_crosses_the_group_and_removal_clears_capture() {
+    for remove in [false, true] {
+        let (mut g, mut i) = group();
+        let out = g.step(&i);
+        let pos = out.pets[4].position;
+        i.cursor = Point::new(pos.x, pos.y - 60.);
+        i.shift_down = true;
+        i.now_ms += 16;
+        i.events.push(InputEvent::PrimaryDown);
+        i.primary_down = true;
+        assert_eq!(g.step(&i).focus, 4);
+        i.events.clear();
+        i.cursor = Point::new(750., 890.);
+        for _ in 0..8 {
+            i.now_ms += 16;
+            let out = g.step(&i);
+            assert_eq!(out.focus, 4);
+            assert!(out.pets[..4]
+                .iter()
+                .all(|p| p.hold.is_none() && !p.input_window_enabled));
+        }
+        assert!(g.step(&i).pets[4].hold.is_some());
+        if remove {
+            g.remove_last();
+        } else {
+            i.input_lost = true;
+        }
+        i.now_ms += 16;
+        let out = g.step(&i);
+        assert!(out.pets.iter().all(|p| p.hold.is_none()));
+        if remove {
+            assert!(out.pets[out.focus]
+                .requests
+                .contains(&ShellRequest::ClearStuckHold));
+        }
+    }
+}
+
+#[test]
+fn autonomous_travel_is_bounded_over_a_simulated_hour() {
+    let (mut g, mut i) = group();
+    let mut peak = 0;
+    for _ in 0..36000 {
+        i.now_ms += 100;
+        let out = g.step(&i);
+        let count = out
+            .pets
+            .iter()
+            .filter(|s| s.priority == InterruptPriority::Autonomous && s.action.is_movement())
+            .count();
+        peak = peak.max(count);
+        assert!(count <= 2);
+    }
+    assert_eq!(peak, 2);
+}
+
+#[test]
+fn a_single_query_and_watch_survive_pointer_focus_changes() {
+    let (mut g, mut i) = group();
+    let bounds = Rect::new(300., 260., 680., 460.);
+    i.active_window = Some(bounds);
+    i.shift_down = true;
+    i.cursor = Point::new(510., 715.);
+    let initial = g.step(&i);
+    let actor = initial.focus;
+    i.now_ms += 620;
+    assert_eq!(
+        g.step(&i).pets[actor].requests,
+        [ShellRequest::QueryWindowList]
+    );
+    i.now_ms += 16;
+    i.windows = Some(vec![common::window(8, 0, bounds)]);
+    let jump = g.step(&i);
+    assert_eq!(jump.pets[actor].requests, [ShellRequest::WatchWindow(8)]);
+    assert!(g
+        .pets()
+        .iter()
+        .all(|pet| std::ptr::eq(pet.surfaces(), g.pets()[0].surfaces())));
+    i.windows = None;
+    i.shift_down = false;
+    i.cursor = Point::new(1200., 900.);
+    i.now_ms += 800;
+    let out = g.step(&i);
+    assert_ne!(out.focus, actor);
+    assert_eq!(out.pets[actor].overlay.variation, MotionVariant::Traverse);
+    assert_eq!(out.pets[out.focus].next_wake_ms, Some(i.now_ms + FRAME_MS));
+    i.window_events.push(TrackedWindowEvent::Closed);
+    i.now_ms += 16;
+    let out = g.step(&i);
+    assert_eq!(
+        out.pets[out.focus].requests,
+        [ShellRequest::UnwatchWindow, ShellRequest::QueryWindowList]
+    );
+    assert_eq!(
+        out.pets
+            .iter()
+            .filter(|p| p.action == ActionKind::Startle)
+            .count(),
+        1
+    );
+}

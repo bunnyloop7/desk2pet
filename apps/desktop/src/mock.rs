@@ -13,6 +13,7 @@ pub struct MockBackend {
     pub cursor: CursorSample,
     pub events: Vec<PlatformEvent>,
     pub hotkey_result: HotkeyRegistrationResult,
+    pub pets: Vec<StepOutput>,
     pub last_output: Option<StepOutput>,
     pub last_frame: Option<PetVisualFrame>,
     pub capture_exclusion: Option<bool>,
@@ -33,6 +34,7 @@ impl MockBackend {
             cursor: CursorSample::default(),
             events: Vec::new(),
             hotkey_result: HotkeyRegistrationResult::default(),
+            pets: vec![],
             last_output: None,
             last_frame: None,
             capture_exclusion: None,
@@ -87,6 +89,19 @@ impl PlatformBackend for MockBackend {
         self.last_frame = frame.cloned();
     }
 
+    fn apply_slot(
+        &mut self,
+        slot: usize,
+        focus: bool,
+        output: &StepOutput,
+        frame: Option<&PetVisualFrame>,
+    ) {
+        self.pets.truncate(slot);
+        self.pets.push(output.clone());
+        if focus {
+            self.apply_frame(output, frame);
+        }
+    }
     fn set_capture_exclusion(&mut self, enabled: bool) {
         self.capture_exclusion = Some(enabled);
     }

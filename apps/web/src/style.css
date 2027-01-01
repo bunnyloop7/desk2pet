@@ -183,6 +183,12 @@ textarea:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 
   padding: 1px 6px 2px 2px;
   font-weight: 600;
 }
+#friends { font-weight: 600; }
+#pet-count { color: var(--muted); font-size: 11px; }
+#friend-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+#friend-actions button { padding: 9px 3px; border: 1px solid var(--line); border-radius: 10px; }
+#remove-friend { color: #8d4a27; }
+#add-label { margin: 14px 6px 10px; color: var(--muted); }
 #current-pet { width: 26px; height: 26px; }
 .size-control { gap: 7px; padding-inline: 9px; }
 .size-control label { font-size: 12px; color: var(--muted); }

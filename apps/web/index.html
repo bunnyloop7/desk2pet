@@ -17,6 +17,9 @@
               <path d="m2 4 4 4 4-4" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
             </svg>
           </button>
+          <button id="friends" type="button" aria-haspopup="dialog" aria-controls="pet-picker" disabled>
+            <span data-i18n="pet.friends"></span> <span id="pet-count">1/5</span>
+          </button>
         </div>
         <div class="group size-control">
           <label for="pet-size" data-i18n="pet.size"></label>
@@ -125,6 +128,13 @@
           <h2 id="pet-title" data-i18n="pet.choose"></h2>
           <button id="close-picker" type="button" data-i18n-label="pet.close">×</button>
         </header>
+        <div id="friend-actions" hidden>
+          <button type="button" data-together="Sit" data-i18n="pet.sit"></button>
+          <button type="button" data-together="Look" data-i18n="pet.look"></button>
+          <button type="button" data-together="Sleep" data-i18n="pet.sleep"></button>
+          <button type="button" id="remove-friend" data-i18n="pet.remove"></button>
+        </div>
+        <p id="add-label" data-i18n="pet.add" hidden></p>
         <div id="pet-grid"></div>
       </div>
     </dialog>

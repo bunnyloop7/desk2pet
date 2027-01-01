@@ -87,6 +87,7 @@ async function start(): Promise<void> {
   let events: InputEvent[] = [];
   let windowEvents: WindowEvent[] = [];
   let commands: PetCommand[] = [];
+  let together: PetInput['together'];
   let windowsDirty = true;
   let displaysDirty = false;
   let configDirty = false;
@@ -145,7 +146,7 @@ async function start(): Promise<void> {
           const rect = desktop.snapshot();
           const perch = rect.find((win) => win.id === id);
           if (!perch) return false;
-          const { x, y } = last.step.position;
+          const { x, y } = last.debug.support ?? last.step.position;
           return rect.some((win) => win.z_order < perch.z_order && !win.is_minimized
             && x >= win.bounds.x && x < win.bounds.x + win.bounds.width
             && y >= win.bounds.y && y < win.bounds.y + win.bounds.height);
@@ -165,6 +166,11 @@ async function start(): Promise<void> {
     config.look = look;
     store('look', look);
     reconfigure();
+  }, (action) => {
+    leaveReplay();
+    together = action;
+    if (action) wake();
+    else reconfigure();
   });
   translate();
   renderer.resize(stage.clientWidth, stage.clientHeight);
@@ -192,6 +198,7 @@ async function start(): Promise<void> {
       summon,
       hide,
       commands,
+      together,
     };
     if (windowsDirty) input.windows = desktop.snapshot();
     if (displaysDirty) input.displays_changed = [display()];
@@ -199,6 +206,7 @@ async function start(): Promise<void> {
     events = [];
     windowEvents = [];
     commands = [];
+    together = undefined;
     windowsDirty = displaysDirty = configDirty = summon = hide = inputLost = false;
 
     if (!recording && input.events!.includes('PrimaryDown') && last?.step.input_window_enabled && overPet()) {
@@ -248,7 +256,7 @@ async function start(): Promise<void> {
   function telemetry({ step, debug }: Rendered): void {
     if (drawer.hidden) return;
     const now = replay ? replay.timeAt(replay.index) : performance.now();
-    $('#t-action').textContent = t(`action.${step.action}`);
+    $('#t-action').textContent = debug.contact ? t(`pet.${debug.contact}`) : t(`action.${step.action}`);
     $('#t-mode').textContent = t(`mode.${step.mode}`);
     $('#t-interest').textContent = step.interest.toFixed(2);
     $<HTMLMeterElement>('#t-meter').value = step.interest;

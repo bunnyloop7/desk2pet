@@ -1,0 +1,291 @@
+use super::*;
+use crate::PetSpecies;
+
+pub const MAX_PETS: usize = 5;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub enum Together {
+    Sit,
+    Look,
+    Sleep,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Turn {
+    pub background: bool,
+    pub wait: bool,
+    pub window_busy: bool,
+    pub partner: Option<Point>,
+    pub formation: Option<(Together, Point, Point)>,
+}
+
+pub struct PetGroup {
+    pets: Vec<PetEngine>,
+    seeds: Rng64,
+    pending: Vec<ShellRequest>,
+    together: Option<Together>,
+    menu_pet: Option<usize>,
+}
+
+pub struct GroupFrame {
+    pub pets: Vec<StepOutput>,
+    pub focus: usize,
+}
+
+impl PetGroup {
+    pub fn new(seed: u64, config: PetConfig, displays: Vec<DisplayInfo>) -> Self {
+        Self {
+            pets: vec![PetEngine::new(seed, config, displays)],
+            seeds: Rng64::new(seed),
+            pending: vec![],
+            together: None,
+            menu_pet: None,
+        }
+    }
+
+    pub fn pets(&self) -> &[PetEngine] {
+        &self.pets
+    }
+
+    pub fn config(&self) -> &PetConfig {
+        self.pets[0].config()
+    }
+
+    pub fn click_through(&self) -> bool {
+        self.pets[0].click_through()
+    }
+
+    pub fn set_click_through(&mut self, enabled: bool) {
+        for pet in &mut self.pets {
+            pet.set_click_through(enabled);
+        }
+    }
+
+    pub fn set_config(&mut self, config: PetConfig) {
+        for (i, pet) in self.pets.iter_mut().enumerate() {
+            let mut settings = config.clone();
+            if i != 0 {
+                settings.species = pet.config.species;
+            }
+            pet.set_config(settings);
+        }
+    }
+
+    pub fn add(&mut self, species: PetSpecies) -> bool {
+        if self.pets.len() >= MAX_PETS {
+            return false;
+        }
+        let first = &self.pets[0];
+        let mut pet = PetEngine::new(
+            self.seeds.next_u64(),
+            PetConfig {
+                species,
+                ..first.config.clone()
+            },
+            first.displays.clone(),
+        );
+        pet.fullscreen = first.fullscreen.clone();
+        pet.hidden = first.hidden;
+        pet.click_through = first.click_through;
+        let area = first.area_at(first.position);
+        let size = pet.config.size_px;
+        let pos = (1..=MAX_PETS)
+            .flat_map(|i| [i as f32, -(i as f32)])
+            .map(|i| {
+                pet.clamp(Point::new(
+                    first.position.x + i * size * 0.93,
+                    area.bottom(),
+                ))
+            })
+            .rev()
+            .max_by_key(|p| {
+                self.pets
+                    .iter()
+                    .map(|other| other.position.distance_to(*p).min(size * 0.9) as i32)
+                    .min()
+            })
+            .unwrap();
+        pet.place_at(pos);
+        pet.face(first.position.x);
+        self.pets.push(pet);
+        true
+    }
+
+    pub fn remove_last(&mut self) {
+        if self.pets.len() == 1 {
+            return;
+        }
+        let pet = self.pets.pop().unwrap();
+        if pet.perch.is_some() || pet.requests.contains(&ShellRequest::UnwatchWindow) {
+            self.pending.push(ShellRequest::UnwatchWindow);
+        }
+        if pet.hold.is_some() || pet.press.is_some() {
+            self.pending.push(ShellRequest::ClearStuckHold);
+        }
+        self.menu_pet = None;
+        for pet in &mut self.pets {
+            pet.turn.partner = None;
+        }
+    }
+
+    pub fn gather(&mut self, kind: Together) {
+        self.together = Some(kind);
+    }
+
+    fn arrange(&mut self, kind: Together, at: Point) {
+        let first = &self.pets[0];
+        let area = first.area_at(at);
+        let size = first.config.size_px;
+        let n = self.pets.len();
+        let room = (area.width - size).max(0.);
+        let gap =
+            (size * if kind == Together::Sleep { 0.60 } else { 0.90 }).min(room / (n - 1) as f32);
+        let width = gap * (n - 1) as f32;
+        let left = area.left() + size * 0.5;
+        let start = left + (at.x - width * 0.5 - left).clamp(0., (room - width).max(0.));
+        let point = |i: usize| Point::new(start + gap * i as f32, area.bottom());
+        for (i, pet) in self.pets.iter_mut().enumerate() {
+            let other = if i % 2 == 0 && i + 1 < n {
+                i + 1
+            } else {
+                i - 1
+            };
+            pet.turn.formation = Some((kind, pet.clamp(point(i)), point(other)));
+        }
+    }
+
+    fn target(&self, at: Point) -> usize {
+        self.pets
+            .iter()
+            .position(|p| p.hold.is_some() || p.press.is_some())
+            .or_else(|| self.pets.iter().rposition(|p| p.bounds().contains(at)))
+            .or_else(|| {
+                self.pets
+                    .iter()
+                    .enumerate()
+                    .min_by(|(_, a), (_, b)| {
+                        a.center()
+                            .distance_to(at)
+                            .total_cmp(&b.center().distance_to(at))
+                    })
+                    .map(|(i, _)| i)
+            })
+            .unwrap_or(0)
+    }
+
+    pub fn step(&mut self, input: &PetInput) -> GroupFrame {
+        let mut focus = self.target(input.cursor);
+        if input.shift_down
+            && !input.primary_down
+            && !self.pets[focus].bounds().contains(input.cursor)
+            && self.pets[focus].hold.is_none()
+            && self.pets[focus].press.is_none()
+        {
+            if let Some(owner) = self.pets.iter().position(|p| p.perch.is_some()) {
+                focus = owner;
+            }
+        }
+        if input.events.contains(&InputEvent::SecondaryDown) {
+            self.menu_pet = Some(focus);
+        }
+        if input.events.contains(&InputEvent::PrimaryDown) {
+            self.menu_pet = None;
+        }
+        if !input.commands.is_empty()
+            && self.pets[focus].hold.is_none()
+            && self.pets[focus].press.is_none()
+        {
+            focus = self.menu_pet.take().unwrap_or(focus);
+        }
+        let together = self.together.take();
+        if self.pets.len() > 1 {
+            if input.summon {
+                self.arrange(Together::Sit, input.cursor);
+            } else if let Some(kind) = together {
+                let first = &self.pets[0];
+                let mut anchor = first.position;
+                let area = first.area_at(anchor);
+                let mut count = 1;
+                for pet in self.pets.iter().skip(1) {
+                    if pet.area_at(pet.position) == area {
+                        count += 1;
+                        anchor.x += (pet.position.x - anchor.x) / count as f32;
+                    }
+                }
+                self.arrange(kind, anchor);
+            }
+        }
+        let mut cache = None;
+        let mut requests = std::mem::take(&mut self.pending);
+        let mut pets = Vec::with_capacity(self.pets.len());
+        for i in 0..self.pets.len() {
+            let others = || {
+                self.pets
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(j, p)| (j != i).then_some(p))
+            };
+            let wait = others().filter(|p| p.roaming()).count() >= 2;
+            let busy = others().any(|p| p.perch.is_some());
+            let pet = &mut self.pets[i];
+            if i != focus && !pet.turn.background {
+                pet.guard.cancel_pointer();
+                pet.lure.reset();
+            }
+            pet.turn.background = i != focus;
+            pet.turn.wait = wait;
+            // The shell reports movement deltas for one watched window at a time.
+            pet.turn.window_busy = busy;
+            let mut frame = pet.step_shared(input, &mut cache);
+            for request in frame.requests.drain(..) {
+                if !requests.contains(&request) {
+                    requests.push(request);
+                }
+            }
+            pets.push(frame);
+        }
+        let poll = pets.iter().map(|f| f.cursor_poll_hz).max().unwrap();
+        let wake = pets.iter().filter_map(|f| f.next_wake_ms).min();
+        pets[focus].requests = requests;
+        pets[focus].cursor_poll_hz = poll;
+        pets[focus].next_wake_ms = wake;
+        GroupFrame { pets, focus }
+    }
+}
+
+impl PetEngine {
+    fn roaming(&self) -> bool {
+        self.perch_wanted
+            || self.priority == InterruptPriority::Autonomous
+                && (self.motion.is_some()
+                    || self.action.is_movement()
+                    || self.queue.iter().any(|s| s.to.is_some()))
+    }
+
+    pub(super) fn join_group(&mut self, kind: Together, to: Point, other: Point) {
+        if self.hold.is_some()
+            || self.press.is_some()
+            || self.current_priority() > InterruptPriority::Summon
+        {
+            return;
+        }
+        self.detach();
+        let priority = InterruptPriority::Summon;
+        let (act, ms) = match kind {
+            Together::Sit => (ActionKind::Sit, 15_000),
+            Together::Look => (ActionKind::LookAt, 8_000),
+            Together::Sleep => (ActionKind::Sleep, 120_000),
+        };
+        let mut plan = Vec::new();
+        if self.config.reduced_motion {
+            self.position = to;
+        } else if self.position.distance_to(to) > 1.0 {
+            plan.push(self.hurry(ActionKind::Run, priority, to, 300, 2_000));
+        }
+        plan.push(Step::still(act, priority, ms));
+        self.force(plan);
+        if kind != Together::Sit {
+            self.turn.partner = Some(Point::new(other.x, other.y - self.config.size_px * 0.56));
+        }
+    }
+}

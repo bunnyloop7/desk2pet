@@ -257,3 +257,53 @@ test('a deliberate stroke renders once and replays with identical expressions', 
     engine.free();
   }
 });
+
+test('companions replay in paint order and config updates preserve the primary pet', () => {
+  const engine = PetWasmClient.create(module, SEED, config, displays);
+  const input = { now_ms: 1000, local_hour: 14, cursor: { x: 600, y: 680 } };
+  assert.equal(engine.step(input).others, undefined);
+  const recorder = new Recorder(engine);
+  const added = { ...config, friends: ['corgi', 'lop', 'beagle', 'calico'] };
+  const events = [
+    { input: { ...input, now_ms: 1100, together: 'Look' }, config: added },
+    { input: { ...input, now_ms: 3400 } },
+    { input: { ...input, now_ms: 3900, cursor: { x: 816, y: 690 } } },
+    { input: { ...input, now_ms: 4800, together: 'Sleep' } },
+    { input: { ...input, now_ms: 7400 } },
+    { input: { ...input, now_ms: 8400 }, config },
+  ];
+  const live = events.map((event) => {
+    recorder.push(event);
+    if (event.config) engine.updateConfig(event.config);
+    return engine.step(event.input);
+  });
+  assert.equal(live[2].focus, 4);
+  assert.equal(live[2].others.length, 4);
+  assert.equal(live[2].step.action, 'LookAt');
+  assert.ok(live[4].others.every(({ step }) => step.asleep));
+  assert.equal(live[5].others, undefined);
+  const replay = new ReplaySession(recorder.finish());
+  for (const i of [0, 2, 4, 1, 5]) assert.deepEqual(replay.seek(i), live[i]);
+  assert.throws(() => engine.updateConfig({ ...config, friends: PET_LOOKS }));
+  engine.free();
+});
+
+test('pointing at edges animates the pet without changing a mock window', () => {
+  for (const [x, y, contact] of [[250, 585, 'traverse'], [455, 490, 'push']]) {
+    const engine = PetWasmClient.create(module, SEED, config, displays);
+    const input = { local_hour: 14, cursor: { x, y }, active_window: window.bounds, shift_down: true };
+    engine.step({ ...input, now_ms: 1000 });
+    engine.step({ ...input, now_ms: 1620 });
+    const jump = engine.step({ ...input, now_ms: 1640, windows: [window] });
+    assert.deepEqual(jump.step.requests, [{ WatchWindow: 1 }]);
+    const start = engine.step({ ...input, now_ms: 2440 });
+    const a = engine.step({ ...input, now_ms: 2800 });
+    const b = engine.step({ ...input, now_ms: 3200 });
+    assert.equal(start.debug.contact, contact);
+    assert.equal(a.debug.contact, contact);
+    assert.notDeepEqual(a.frame.parts, b.frame.parts);
+    assert.equal(a.step.position.x === b.step.position.x, contact === 'push');
+    assert.deepEqual(b.step.requests, []);
+    engine.free();
+  }
+});

@@ -18,8 +18,9 @@ pub use action::{
 };
 pub use config::{ActivityRange, BodyProfile, Liveliness, PetConfig, PetSpecies};
 pub use engine::{
-    circadian_bias, CircadianBias, FullscreenSignal, InputEvent, PetCommand, PetEngine, PetInput,
-    PetStats, Rng64, ShellRequest, StepOutput, Temperament, TrackedWindowEvent, FRAME_MS,
+    circadian_bias, CircadianBias, FullscreenSignal, GroupFrame, InputEvent, PetCommand, PetEngine,
+    PetGroup, PetInput, PetStats, Rng64, ShellRequest, StepOutput, Temperament, Together,
+    TrackedWindowEvent, FRAME_MS, MAX_PETS,
 };
 pub use fullscreen::{
     FullscreenAction, FullscreenGuard, WindowsFullscreenSignal, POLL_INTERVAL_MS,

@@ -1,7 +1,10 @@
 mod contact;
+mod group;
+pub use group::{GroupFrame, PetGroup, Together, MAX_PETS};
 mod scene;
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -365,6 +368,12 @@ struct KeyPose {
 }
 
 #[derive(Clone, Debug)]
+struct WindowCache {
+    windows: Arc<[WindowSnapshot]>,
+    surfaces: Arc<[PerchSurface]>,
+}
+
+#[derive(Clone, Debug)]
 pub struct PetEngine {
     config: PetConfig,
     profile: BodyProfile,
@@ -404,9 +413,10 @@ pub struct PetEngine {
     micro_budget: MotionBudget,
     spending_since: Option<u64>,
     perch: Option<Perch>,
-    windows: Vec<WindowSnapshot>,
-    surfaces: Vec<PerchSurface>,
+    windows: Arc<[WindowSnapshot]>,
+    surfaces: Arc<[PerchSurface]>,
     scene: scene::Scene,
+    turn: group::Turn,
     perch_wanted: bool,
     last_autonomous: Option<ActionKind>,
     walks_since_run: u8,
@@ -428,6 +438,7 @@ impl PetEngine {
         let stats = PetStats::from_rng(&mut rng);
         let profile = config.species.body_profile(config.size_px);
         let mut engine = Self {
+            turn: Default::default(),
             config,
             profile,
             displays: initial_displays,
@@ -466,8 +477,8 @@ impl PetEngine {
             micro_budget: MotionBudget::default(),
             spending_since: None,
             perch: None,
-            windows: Vec::new(),
-            surfaces: Vec::new(),
+            windows: Arc::default(),
+            surfaces: Arc::default(),
             scene: scene::Scene::default(),
             perch_wanted: false,
             last_autonomous: None,
@@ -499,6 +510,21 @@ impl PetEngine {
 
     pub fn stats(&self) -> &PetStats {
         &self.stats
+    }
+
+    pub fn support_point(&self) -> Option<Point> {
+        let bounds = self.perch.as_ref()?.bounds;
+        let target = self.motion.map_or(self.position, |m| m.to);
+        Some(match self.scene.contact {
+            Some(SurfaceKind::WindowBottom) => Point::new(target.x, bounds.bottom() - 1.),
+            Some(SurfaceKind::WindowLeft) => {
+                Point::new(bounds.left(), target.y - self.config.size_px * 0.3)
+            }
+            Some(SurfaceKind::WindowRight) => {
+                Point::new(bounds.right() - 1., target.y - self.config.size_px * 0.3)
+            }
+            _ => Point::new(target.x, bounds.top()),
+        })
     }
 
     pub fn surfaces(&self) -> &[PerchSurface] {
@@ -545,17 +571,23 @@ impl PetEngine {
         if geometry_changed || self.config.species != config.species {
             self.guard.cancel_pointer();
         }
-        if self.scene.contact.is_some()
-            && (geometry_changed || config.reduced_motion || config.species != self.config.species)
-        {
-            self.drop_from_window(Vec::new(), ActionKind::Land);
-        }
+        let leave_edge = self.scene.contact.is_some()
+            && (geometry_changed
+                || config.reduced_motion
+                || !config.modifier_override_enabled
+                || config.species != self.config.species);
         self.profile = config.species.body_profile(config.size_px);
         self.config = config;
+        if leave_edge {
+            self.position = self.clamp(self.position);
+            self.press = None;
+            self.drop_from_window(Vec::new(), ActionKind::Land);
+            return;
+        }
         if !geometry_changed {
             return;
         }
-        self.surfaces.clear();
+        self.surfaces = Arc::default();
         self.press = None;
         if self.hold.take().is_some() {
             self.requests.push(ShellRequest::ClearStuckHold);
@@ -660,6 +692,10 @@ impl PetEngine {
     }
 
     pub fn step(&mut self, input: &PetInput) -> StepOutput {
+        self.step_shared(input, &mut None)
+    }
+
+    fn step_shared(&mut self, input: &PetInput, cache: &mut Option<WindowCache>) -> StepOutput {
         let dt_ms = if self.started {
             input.now_ms.saturating_sub(self.now_ms)
         } else {
@@ -717,18 +753,32 @@ impl PetEngine {
         if self.hold.is_none() {
             self.advance(input, dt_ms);
         }
-        let guard = self.apply_pointer(input, topology_changed, just_pressed);
+        let guard = if self.turn.background {
+            GuardDecision::default()
+        } else {
+            self.apply_pointer(input, topology_changed, just_pressed)
+        };
         self.apply_hold(input);
         self.apply_commands(input);
-        if std::mem::take(&mut self.summon_pending) {
+        if let Some((kind, to, other)) = self.turn.formation.take() {
+            self.summon_pending = false;
+            self.join_group(kind, to, other);
+        } else if std::mem::take(&mut self.summon_pending) {
             self.summon();
         }
-        self.apply_windows(input);
-        self.apply_lure(input, dt_ms);
+        self.apply_windows(input, cache);
+        if !self.turn.background {
+            self.apply_lure(input, dt_ms);
+        }
         self.apply_typing(input);
         self.notice_surroundings(input);
         let mut overlay = self.apply_micro();
-        self.apply_petting(input, guard, &mut overlay);
+        if !self.turn.background {
+            self.apply_petting(input, guard, &mut overlay);
+        }
+        if let Some(other) = self.turn.partner.filter(|_| self.action.is_rest()) {
+            self.face(other.x);
+        }
         self.output(input, guard, overlay)
     }
 
@@ -881,6 +931,7 @@ impl PetEngine {
                 self.detach();
             }
             self.scene.focus = None;
+            self.turn.partner = None;
             self.queue = steps;
             self.perch_wanted = false;
             self.begin(first);
@@ -970,7 +1021,7 @@ impl PetEngine {
         let ledge = self
             .surfaces
             .iter()
-            .filter(|s| s.kind == SurfaceKind::WindowTop)
+            .filter(|s| s.kind == SurfaceKind::WindowTop && !self.turn.window_busy)
             .filter(|s| (s.span_start..=s.span_end).contains(&from.x))
             .filter(|s| s.anchor_coord >= from.y - 1.0 && s.anchor_coord < floor)
             .min_by(|a, b| a.anchor_coord.total_cmp(&b.anchor_coord));
@@ -1062,7 +1113,7 @@ impl PetEngine {
         };
         self.displays = displays.clone();
         self.detach();
-        self.surfaces.clear();
+        self.surfaces = Arc::default();
         self.press = None;
         if self.hold.is_some() {
             self.release(true);
@@ -1135,6 +1186,9 @@ impl PetEngine {
         let hidden = self.fullscreen.is_hidden();
         self.summon_pending |= input.summon;
         if hidden && !self.hidden {
+            if self.scene.contact.is_some() {
+                self.position.y = self.area_at(self.position).bottom();
+            }
             self.scene.forget_hover();
             if self.hold.take().is_some() {
                 self.requests.push(ShellRequest::ClearStuckHold);
@@ -1180,7 +1234,9 @@ impl PetEngine {
     }
 
     fn advance(&mut self, input: &PetInput, dt_ms: u64) {
-        if self.following {
+        if self.following && self.turn.background {
+            self.abandon();
+        } else if self.following {
             self.follow(input, dt_ms);
         }
         if let Some(motion) = self.motion {
@@ -1489,6 +1545,11 @@ impl PetEngine {
             .weights()
             .into_iter()
             .filter(|&(kind, _)| {
+                if self.turn.wait && (kind.is_movement() || kind == ActionKind::Hang)
+                    || self.turn.window_busy && kind == ActionKind::Jump
+                {
+                    return false;
+                }
                 let repeatable = matches!(kind, ActionKind::Sleep | ActionKind::Sit);
                 repeatable || self.last_autonomous != Some(kind)
             })
@@ -1830,6 +1891,9 @@ impl PetEngine {
 
     fn apply_commands(&mut self, input: &PetInput) {
         for command in &input.commands {
+            if self.turn.background && !matches!(command, PetCommand::ExcludeApp(_)) {
+                continue;
+            }
             let steps = match command {
                 PetCommand::HideFor(_) => continue,
                 PetCommand::ExcludeApp(app) => {
@@ -1879,7 +1943,7 @@ impl PetEngine {
         if !known {
             self.config.excluded_apps.push(app.to_string());
         }
-        self.surfaces.clear();
+        self.surfaces = Arc::default();
         let sitting_there = self
             .perch
             .as_ref()
@@ -1927,7 +1991,7 @@ impl PetEngine {
 
     fn drop_from_window(&mut self, mut lead: Vec<Step>, landing: ActionKind) {
         self.detach();
-        self.surfaces.clear();
+        self.surfaces = Arc::default();
         self.requests.push(ShellRequest::QueryWindowList);
         let priority = InterruptPriority::FallStartle;
         if self.hold.is_some() || self.current_priority() > priority {
@@ -1945,18 +2009,25 @@ impl PetEngine {
         self.force(lead);
     }
 
-    fn apply_windows(&mut self, input: &PetInput) {
+    fn apply_windows(&mut self, input: &PetInput, cache: &mut Option<WindowCache>) {
         if let Some(windows) = &input.windows {
-            let size = self.config.size_px;
-            let perch = PerchConfig::new(size, size * 0.8, size * 0.5, self.config.convention);
-            self.surfaces = build_perch_surfaces(
-                windows,
-                self.allowed_displays(),
-                &self.config.excluded_apps,
-                &perch,
-            );
-            self.windows = windows.clone();
-            if self.perch_wanted && self.hold.is_none() {
+            let scene = cache.get_or_insert_with(|| {
+                let size = self.config.size_px;
+                let perch = PerchConfig::new(size, size * 0.8, size * 0.5, self.config.convention);
+                WindowCache {
+                    windows: Arc::from(windows.as_slice()),
+                    surfaces: build_perch_surfaces(
+                        windows,
+                        self.allowed_displays(),
+                        &self.config.excluded_apps,
+                        &perch,
+                    )
+                    .into(),
+                }
+            });
+            self.windows = scene.windows.clone();
+            self.surfaces = scene.surfaces.clone();
+            if self.perch_wanted && self.hold.is_none() && !self.turn.window_busy {
                 self.jump_to_surface(windows);
             }
         }
@@ -2526,7 +2597,11 @@ impl PetEngine {
     }
 
     fn track_pose(&mut self, overlay: &mut OverlayMicroMotion) -> bool {
-        if self.hidden || self.settle_until_ms.is_some() || self.config.reduced_motion {
+        if self.hidden
+            || self.settle_until_ms.is_some()
+            || self.config.reduced_motion
+            || self.scene.contact.is_some() && self.action != ActionKind::Jump
+        {
             self.tracking = Default::default();
             return false;
         }
@@ -2535,6 +2610,10 @@ impl PetEngine {
             .scene
             .focus
             .filter(|_| self.action != ActionKind::Sit || self.inspection_phase().is_some());
+        let interest = interest.or(self
+            .turn
+            .partner
+            .filter(|_| self.action == ActionKind::LookAt));
         let focus = interest.unwrap_or(self.cursor);
         let dx = focus.x - center.x;
         let dy = focus.y - center.y;

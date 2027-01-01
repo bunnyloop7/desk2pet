@@ -5,7 +5,7 @@ use std::io;
 
 use crate::native::RestPose;
 use pet_core::{
-    DisplayInfo, FullscreenSignal, InputEvent, PetCommand, PetConfig, PetEngine, PetInput,
+    DisplayInfo, FullscreenSignal, InputEvent, PetCommand, PetConfig, PetGroup, PetInput,
     PlatformConvention, Point, Rect, ShellRequest, TrackedWindowEvent, WindowSnapshot, FRAME_MS,
 };
 use pet_render::{build_frame_with_look, PetAppearance, PetVisualFrame};
@@ -130,9 +130,10 @@ struct Gathered {
 
 pub struct DesktopHost<B: PlatformBackend> {
     backend: B,
-    engine: PetEngine,
+    engine: PetGroup,
     appearance: PetAppearance,
-    still: Option<(RestPose, PetVisualFrame)>,
+    still: Vec<Option<(RestPose, PetVisualFrame)>>,
+    friends: Vec<pet_render::PetLook>,
     menus_dirty: bool,
     store: SettingsStore,
     settings: AppSettings,
@@ -216,7 +217,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
         }
         let environment = backend.query_environment();
         let displays = backend.query_displays();
-        let engine = PetEngine::new(
+        let engine = PetGroup::new(
             settings.pet_seed,
             engine_config(&settings.pet, environment),
             displays.clone(),
@@ -231,7 +232,8 @@ impl<B: PlatformBackend> DesktopHost<B> {
             backend,
             engine,
             appearance: PetAppearance::default(),
-            still: None,
+            still: vec![None],
+            friends: vec![],
             menus_dirty: true,
             store,
             summon_shortcut: settings.summon_shortcut.clone(),
@@ -350,7 +352,24 @@ impl<B: PlatformBackend> DesktopHost<B> {
     }
 
     pub fn context_menu(&self) -> Vec<MenuItem> {
-        build_pet_context_menu(&self.settings, self.perched_app())
+        let mut items = build_pet_context_menu(&self.settings, self.perched_app());
+        self.insert_friends(&mut items);
+        items
+    }
+
+    fn insert_friends(&self, items: &mut Vec<MenuItem>) {
+        let index = items
+            .iter()
+            .position(|item| {
+                item.children
+                    .iter()
+                    .any(|c| matches!(c.action, Some(MenuAction::SetLook(_))))
+            })
+            .map_or(items.len(), |i| i + 1);
+        items.splice(
+            index..index,
+            crate::menu::friend_menu(&self.settings, self.friends.len() + 1),
+        );
     }
 
     pub fn tray_menu(&self, clock: HostClock) -> Vec<MenuItem> {
@@ -416,7 +435,12 @@ impl<B: PlatformBackend> DesktopHost<B> {
                     )
                 }));
         }
+        self.insert_friends(&mut items);
         items
+    }
+
+    pub(crate) fn queue_menu(&mut self, action: MenuAction) {
+        self.deferred.push(PlatformEvent::MenuAction(action));
     }
 
     pub fn tick(&mut self, clock: HostClock) -> HostTick {
@@ -502,7 +526,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
             self.displays.clone()
         });
 
-        let mut output = self.engine.step(&PetInput {
+        let mut group = self.engine.step(&PetInput {
             now_ms: now,
             local_hour: (clock.local_minute_of_day(clock.unix_ms) / 60) as u8,
             cursor: gathered.pointer.unwrap_or(cursor.pos),
@@ -522,6 +546,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
             hide: false,
             commands: gathered.commands,
         });
+        let output = &mut group.pets[group.focus];
         self.visible = output.visible;
         for request in &output.requests {
             self.handle_request(*request, now);
@@ -552,25 +577,35 @@ impl<B: PlatformBackend> DesktopHost<B> {
                 _ => {}
             }
         }
-        let config = self.engine.config();
-        let moving;
-        let frame = if !output.visible {
-            self.still = None;
-            None
-        } else if let Some(key) = RestPose::of(&output, config.size_px) {
-            if !matches!(&self.still, Some((previous, _)) if *previous == key) {
-                self.still = Some((
-                    key,
-                    build_frame_with_look(&output, config, &self.appearance, self.settings.look),
-                ));
-            }
-            self.still.as_ref().map(|(_, frame)| frame)
-        } else {
-            self.still = None;
-            moving = build_frame_with_look(&output, config, &self.appearance, self.settings.look);
-            Some(&moving)
-        };
-        self.backend.apply_frame(&output, frame);
+        for (index, step) in group.pets.iter().enumerate() {
+            let config = self.engine.pets()[index].config();
+            let look = if index == 0 {
+                self.settings.look
+            } else {
+                Some(self.friends[index - 1])
+            };
+            let cached = &mut self.still[index];
+            let moving;
+            let frame = if !step.visible {
+                *cached = None;
+                None
+            } else if let Some(key) = RestPose::of(step, config.size_px) {
+                if !matches!(cached, Some((previous, _)) if *previous == key) {
+                    *cached = Some((
+                        key,
+                        build_frame_with_look(step, config, &self.appearance, look),
+                    ));
+                }
+                cached.as_ref().map(|(_, frame)| frame)
+            } else {
+                *cached = None;
+                moving = build_frame_with_look(step, config, &self.appearance, look);
+                Some(&moving)
+            };
+            self.backend
+                .apply_slot(index, index == group.focus, step, frame);
+        }
+        let output = &group.pets[group.focus];
         self.backend.show_hint(hint);
         self.menus_dirty |= self.settings_dirty;
         if std::mem::take(&mut self.settings_dirty) && self.backend.settings_active() {
@@ -674,6 +709,28 @@ impl<B: PlatformBackend> DesktopHost<B> {
             }
             MenuAction::Locale(locale) => return self.set_locale(locale),
             MenuAction::Quit => return self.quit = true,
+            MenuAction::AddFriend(look) => {
+                let count = self.friends.len() + 2;
+                if count <= pet_core::MAX_PETS
+                    && self.backend.resize_group(count)
+                    && self.engine.add(look.species())
+                {
+                    self.friends.push(look);
+                    self.still.push(None);
+                    self.menus_dirty = true;
+                }
+                return;
+            }
+            MenuAction::RemoveFriend => {
+                if self.friends.pop().is_some() {
+                    self.engine.remove_last();
+                    self.still.pop();
+                    self.backend.resize_group(self.friends.len() + 1);
+                    self.menus_dirty = true;
+                }
+                return;
+            }
+            MenuAction::Together(kind) => return self.engine.gather(kind),
             MenuAction::SetLook(look) => {
                 let current =
                     pet_render::PetLook::resolve(self.settings.pet.species, self.settings.look);
@@ -682,7 +739,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
                 }
                 self.settings.pet.species = look.species();
                 self.settings.look = Some(look);
-                self.still = None;
+                self.still[0] = None;
                 self.backend.invalidate_surface();
             }
             MenuAction::SetActivityRange(range) => self.settings.pet.activity_range = range,

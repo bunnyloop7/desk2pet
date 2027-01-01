@@ -308,6 +308,17 @@ impl PlatformBackend for MenuShell {
         self.inner.apply_frame(output, frame);
     }
 
+    fn apply_slot(
+        &mut self,
+        slot: usize,
+        focus: bool,
+        output: &StepOutput,
+        frame: Option<&PetVisualFrame>,
+    ) {
+        self.rendered += u64::from(frame.is_some());
+        self.inner.apply_slot(slot, focus, output, frame);
+    }
+
     fn set_capture_exclusion(&mut self, _enabled: bool) {}
 
     fn open_settings_window(&mut self) {
@@ -368,6 +379,10 @@ impl NativeShell for MenuShell {
             return Some(Duration::from_millis(10));
         }
         None
+    }
+
+    fn visible_pictures(&self) -> usize {
+        self.inner.pets.iter().filter(|p| p.visible).count()
     }
 
     fn frames_rendered(&self) -> u64 {

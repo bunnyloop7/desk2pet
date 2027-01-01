@@ -1,5 +1,5 @@
 import { Renderer } from './renderer.ts';
-import { PET_LOOKS, type DisplayInfo, type PetConfig, type PetLook } from './types.ts';
+import { PET_LOOKS, type DisplayInfo, type PetConfig, type PetLook, type PetInput } from './types.ts';
 import { PetWasmClient } from './wasm.ts';
 
 export function setupPetPicker(
@@ -9,10 +9,28 @@ export function setupPetPicker(
   display: DisplayInfo,
   initial: PetLook,
   choose: (look: PetLook) => void,
+  change: (together?: PetInput['together']) => void,
 ): void {
   const opener = document.querySelector<HTMLButtonElement>('#choose-pet')!;
   const current = document.querySelector<HTMLCanvasElement>('#current-pet')!;
   const grid = dialog.querySelector<HTMLElement>('#pet-grid')!;
+  const friends = document.querySelector<HTMLButtonElement>('#friends')!;
+  const actions = dialog.querySelector<HTMLElement>('#friend-actions')!;
+  const count = document.querySelector<HTMLElement>('#pet-count')!;
+  const title = dialog.querySelector<HTMLElement>('#pet-title')!;
+  const roster = config.friends ??= [];
+  const update = (together?: PetInput['together']) => {
+    count.textContent = String(1 + roster.length) + '/5';
+    change(together);
+    dialog.close();
+  };
+  actions.querySelector('#remove-friend')!.addEventListener('click', () => {
+    roster.pop();
+    update();
+  });
+  actions.querySelectorAll<HTMLButtonElement>('[data-together]').forEach((button) =>
+    button.addEventListener('click', () => update(button.dataset.together as PetInput['together'])));
+  let adding = false;
   let selected: HTMLButtonElement;
   const select = (button: HTMLButtonElement) => {
     selected?.setAttribute('aria-pressed', 'false');
@@ -45,6 +63,11 @@ export function setupPetPicker(
       button.setAttribute('aria-labelledby', label.id);
       button.append(canvas, label);
       button.addEventListener('click', () => {
+        if (adding) {
+          if (roster.length < 4) roster.push(look);
+          update();
+          return;
+        }
         select(button);
         choose(look);
         dialog.close();
@@ -64,11 +87,20 @@ export function setupPetPicker(
     const choices = Array.from(grid.querySelectorAll('button'));
     choices[choices.indexOf(event.target) + step]?.focus();
   });
-  opener.disabled = false;
-  opener.addEventListener('click', () => {
+  opener.disabled = friends.disabled = false;
+  const open = (group: boolean) => {
+    adding = group;
+    actions.hidden = !group || !roster.length;
+    grid.hidden = group && roster.length >= 4;
+    selected.setAttribute('aria-pressed', String(!group));
+    title.textContent = (group ? friends : opener).querySelector('span')!.textContent;
+    dialog.querySelector<HTMLElement>('#add-label')!.hidden = !group || grid.hidden;
     dialog.showModal();
-    selected.focus();
-  });
+    if (!group) selected.focus();
+    else (actions.hidden ? grid : actions).querySelector('button')!.focus();
+  };
+  opener.addEventListener('click', () => open(false));
+  friends.addEventListener('click', () => open(true));
   dialog.querySelector('#close-picker')!.addEventListener('click', () => dialog.close());
   dialog.addEventListener('click', (event) => {
     if (event.target === dialog) dialog.close();

@@ -301,8 +301,10 @@ impl Posing<'_> {
                     };
                     let (dx, dy) = grip(phase * 3.0);
                     let (fx, fy) = grip(phase * 3.0 + 0.5);
-                    r.front_near(0.62, 0.48, 0.73 + dx, 0.12 + dy);
-                    r.front_far(0.38, 0.48, 0.27 + fx, 0.12 + fy);
+                    r.head_y += 0.075;
+                    r.head_scale *= 0.92;
+                    r.front_near(0.65, 0.55, 0.811 + dx, 0.12 + dy);
+                    r.front_far(0.35, 0.55, 0.189 + fx, 0.12 + fy);
                     r.head_rot = (phase * TAU * 3.0).sin() * 0.08;
                     r.torso_y += 0.023 * (phase * TAU * 6.0).sin();
                 }
