@@ -535,6 +535,9 @@ impl PetEngine {
             interrupted_grab || display_changed || self.config.size_px != config.size_px;
         self.scene.forget_hover();
         self.scene.focus = None;
+        if geometry_changed || self.config.species != config.species {
+            self.guard.cancel_pointer();
+        }
         self.profile = config.species.body_profile(config.size_px);
         self.config = config;
         if !geometry_changed {
@@ -708,7 +711,8 @@ impl PetEngine {
         self.apply_lure(input, dt_ms);
         self.apply_typing(input);
         self.notice_surroundings(input);
-        let overlay = self.apply_micro();
+        let mut overlay = self.apply_micro();
+        self.apply_petting(input, guard, &mut overlay);
         self.output(input, guard, overlay)
     }
 
@@ -1580,12 +1584,6 @@ impl PetEngine {
             }
         }
         self.apply_press(input);
-        if over && !input.primary_down && decision.input_window_enabled && self.hold.is_none() {
-            let petting = self.cursor_moved_ms == self.now_ms;
-            if petting {
-                self.stats.comfort = (self.stats.comfort + 0.001).min(1.0);
-            }
-        }
         self.guard.evaluate(GuardFrame {
             touching_pet: self.press.is_some() || self.hold.is_some(),
             ..frame
@@ -2307,6 +2305,58 @@ impl PetEngine {
         let leave = self.hurry(ActionKind::Run, InterruptPriority::Summon, to, 200, 1_500);
         if self.run(vec![leave, Self::stand(3_000)]) {
             self.detach();
+        }
+    }
+
+    fn apply_petting(
+        &mut self,
+        input: &PetInput,
+        guard: GuardDecision,
+        overlay: &mut OverlayMicroMotion,
+    ) {
+        if self.click_through
+            || guard.working
+            || input.primary_down
+            || input.input_lost
+            || !input.events.is_empty()
+            || self.config.reduced_motion
+            || overlay.active
+            || self.inspection_phase().is_some()
+            || !matches!(
+                self.action,
+                ActionKind::Sit | ActionKind::Stand | ActionKind::Loaf | ActionKind::LookAt
+            )
+        {
+            self.guard.petting = Default::default();
+            return;
+        }
+        let x = guard.input_window_enabled.then_some(input.cursor.x);
+        let Some((t, started)) = self
+            .guard
+            .petting
+            .sample(self.now_ms, x, self.config.size_px)
+        else {
+            return;
+        };
+        if started {
+            self.stats.comfort = (self.stats.comfort + 0.025).min(1.);
+        }
+        let angle = t * std::f32::consts::PI;
+        let weight = angle.sin().powi(2);
+        overlay.active = true;
+        overlay.blink_amount = (1.5 * weight).min(1.);
+        match self.config.species {
+            crate::PetSpecies::Cat => {
+                overlay.head_yaw = -0.85 * weight;
+                overlay.tail_flick = weight * (2. * angle).sin();
+            }
+            crate::PetSpecies::Dog => {
+                overlay.tail_flick = weight * (6. * angle).sin();
+                overlay.head_yaw = 0.4 * weight;
+            }
+            crate::PetSpecies::Rabbit => {
+                overlay.ear_twitch = weight * (0.85 + 0.5 * (5. * angle).sin());
+            }
         }
     }
 

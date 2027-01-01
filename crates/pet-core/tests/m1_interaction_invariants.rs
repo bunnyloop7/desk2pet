@@ -291,3 +291,84 @@ fn hidden_time_never_completes_hover_or_pairs_pass_through_clicks() {
     click(&mut sim, 100);
     assert_ne!(sim.out.action, ActionKind::Walk);
 }
+
+fn stroke_pet(mut config: PetConfig, dx: f32) -> Sim {
+    config.activity_range = ActivityRange::Quiet;
+    let mut sim = Sim::new(42, config);
+    sim.engine.play(ActionKind::Sit);
+    sim.input.cursor = sim.center();
+    sim.tick(16);
+    sim.tick(410);
+    let center = sim.center();
+    for factor in [-0.5, 0.0, 0.5, 0.0, -0.5] {
+        sim.input.cursor.x = center.x + factor * dx * sim.size;
+        sim.tick(65);
+    }
+    sim
+}
+
+#[test]
+fn petting_responds_once_per_stroke_and_returns_to_rest() {
+    for species in [PetSpecies::Cat, PetSpecies::Dog, PetSpecies::Rabbit] {
+        for size_px in [64., 160., 320.] {
+            let mut sim = stroke_pet(
+                PetConfig {
+                    species,
+                    size_px,
+                    ..Default::default()
+                },
+                0.25,
+            );
+            let comfort = sim.engine.stats().comfort;
+            assert_eq!(comfort, sim.engine.stats().baseline.comfort + 0.025);
+            sim.tick(0);
+            let at = sim.out.position;
+            assert!(sim.out.overlay.active);
+            sim.tick(304);
+            assert!(sim.out.overlay.blink_amount > 0.5);
+            match species {
+                PetSpecies::Cat => assert!(sim.out.overlay.head_yaw.abs() > 0.25),
+                PetSpecies::Dog => assert!(sim.out.overlay.tail_flick.abs() > 0.25),
+                PetSpecies::Rabbit => assert!(sim.out.overlay.ear_twitch.abs() > 0.25),
+            }
+            sim.run(800);
+            assert_eq!(sim.out.position, at);
+            assert_eq!(sim.engine.stats().comfort, comfort);
+            assert!(!sim.out.overlay.active);
+            assert!(sim.out.next_wake_ms.unwrap() > sim.input.now_ms + 32);
+        }
+    }
+}
+
+#[test]
+fn petting_ignores_jitter_and_stops_on_interrupts() {
+    let jitter = stroke_pet(PetConfig::default(), 0.035);
+    assert_eq!(
+        jitter.engine.stats().comfort,
+        jitter.engine.stats().baseline.comfort
+    );
+    assert!(!jitter.out.overlay.active);
+    let quiet = stroke_pet(
+        PetConfig {
+            reduced_motion: true,
+            ..Default::default()
+        },
+        0.25,
+    );
+    assert!(!quiet.out.overlay.active);
+    for interrupt in 0..5 {
+        let mut sim = stroke_pet(PetConfig::default(), 0.25);
+        assert!(sim.out.overlay.active);
+        match interrupt {
+            0 => sim.engine.set_click_through(true),
+            1 => sim.input.events.push(InputEvent::KeyActivity),
+            2 => sim.input.primary_down = true,
+            3 => sim.engine.set_config(PetConfig {
+                size_px: 64.,
+                ..Default::default()
+            }),
+            _ => sim.input.hide = true,
+        }
+        assert!(!sim.tick(32).overlay.active);
+    }
+}

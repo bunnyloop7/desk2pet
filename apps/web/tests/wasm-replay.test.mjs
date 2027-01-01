@@ -230,3 +230,30 @@ test('a shelf inside a window gets a landing and a timed response at the indicat
     pet.free();
   }
 });
+
+test('a deliberate stroke renders once and replays with identical expressions', () => {
+  for (const look of PET_LOOKS) {
+    const engine = PetWasmClient.create(module, SEED, { ...config, look }, displays);
+    const { step: { position } } = engine.step({
+      now_ms: 1000, local_hour: 12, cursor: { x: 0, y: 0 }, commands: ['Sit'],
+    });
+    const recorder = new Recorder(engine);
+    const sample = (now_ms, dx) => {
+      const input = { now_ms, local_hour: 12, cursor: { x: position.x + dx, y: position.y - 60 } };
+      recorder.push({ input });
+      return engine.step(input);
+    };
+    sample(2400, 0);
+    sample(2820, 0);
+    sample(2900, 26);
+    sample(3000, 0);
+    const response = sample(3330, 0);
+    assert.ok(response.step.overlay.blink_amount > 0.8, look);
+    const rest = sample(3900, 0);
+    assert.equal(rest.step.overlay.active, false);
+    assert.notDeepEqual(response.frame.parts, rest.frame.parts);
+    const replay = new ReplaySession(recorder.finish());
+    assert.deepEqual(replay.seek(4).frame, response.frame);
+    engine.free();
+  }
+});

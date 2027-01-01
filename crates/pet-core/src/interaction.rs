@@ -59,6 +59,74 @@ pub struct InteractionGuard {
     last_key_ms: Option<u64>,
     hover_since_ms: Option<u64>,
     passthrough: VecDeque<u64>,
+    pub(crate) petting: Petting,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) enum Petting {
+    #[default]
+    Idle,
+    Stroke {
+        at: u64,
+        left: f32,
+        right: f32,
+    },
+    Return {
+        at: u64,
+        tip: f32,
+        direction: f32,
+    },
+    Enjoy(u64),
+}
+
+impl Petting {
+    pub fn sample(&mut self, now: u64, x: Option<f32>, size: f32) -> Option<(f32, bool)> {
+        if let Self::Enjoy(at) = *self {
+            let elapsed = now.saturating_sub(at);
+            if elapsed < 800 {
+                return Some((elapsed as f32 / 800., false));
+            }
+            *self = Self::Idle;
+        }
+        let Some(x) = x else {
+            *self = Self::Idle;
+            return None;
+        };
+        let span = size * 0.16;
+        *self = match *self {
+            Self::Stroke { at, left, right } if now - at <= 750 => {
+                let at = if left == right { now } else { at };
+                let (left, right) = (left.min(x), right.max(x));
+                if right - left >= span {
+                    Self::Return {
+                        at,
+                        tip: x,
+                        direction: if x == right { 1. } else { -1. },
+                    }
+                } else {
+                    Self::Stroke { at, left, right }
+                }
+            }
+            Self::Return { at, tip, direction } if now - at <= 750 => {
+                let distance = (tip - x) * direction;
+                if distance >= span {
+                    *self = Self::Enjoy(now);
+                    return Some((0., true));
+                }
+                Self::Return {
+                    at,
+                    tip: if distance < 0. { x } else { tip },
+                    direction,
+                }
+            }
+            _ => Self::Stroke {
+                at: now,
+                left: x,
+                right: x,
+            },
+        };
+        None
+    }
 }
 
 fn within(since: Option<u64>, now_ms: u64, window_ms: u64) -> bool {
@@ -69,6 +137,7 @@ impl InteractionGuard {
     pub(crate) fn cancel_pointer(&mut self) {
         self.hover_since_ms = None;
         self.passthrough.clear();
+        self.petting = Petting::default();
     }
 
     pub fn note_click(&mut self, now_ms: u64) {
