@@ -14,6 +14,8 @@
 
 - **자리 짚기** — 창 안에서 원하는 상자의 윗변을 가리키고 `Shift`를 약 0.6초간 누르세요. 펫이 그 높이에 잠시 앉습니다. 창을 움직이면 몸이 뒤따라 기울고, 입력을 시작하면 자리를 비웁니다.
 - **구경하기** — 가까운 Dock이나 작업 표시줄에 커서를 잠깐 멈춰 보세요. 웹 놀이터에서는 작업창의 물고기, 화분, 털실도 반응합니다. 데스크톱에서는 커서와 창의 위치를 사용합니다. 다른 앱의 화면이나 글자를 읽지 않습니다.
+- **쓰다듬기** — 쉬는 펫 위에 0.4초 머문 다음, 누르지 말고 좌우로 한 번 문질러 보세요. 고양이는 눈을 감고 고개를 돌리고, 강아지는 꼬리를 흔들고, 토끼는 귀를 움직입니다.
+- **톡 치기** — 만질 수 있을 때 한 번 누르면 바라봅니다. 같은 곳을 빠르게 두 번 누르면 앞발로 답합니다. 동작 줄이기를 켜면 쓰다듬기와 두 번 누르기의 추가 동작은 생략합니다.
 - **들기** — 펫 위에서 0.4초 기다리거나 `Shift`를 누른 채 드래그하세요. 잡은 부위에 따라 자세가 달라집니다.
 - **크기 바꾸기** — 메뉴 막대나 트레이에서 **설정 → 크기**를 여세요. 손잡이를 끌거나 그 위에서 스크롤하면 64–320px 사이에서 바뀝니다. 처음 크기는 데스크톱 160px, 웹 85px입니다. 직접 정한 크기와 펫은 다시 열어도 유지됩니다.
 - **일에 집중하기** — **항상 클릭 통과**를 켜면 이번 실행 동안 펫을 눌러도 뒤의 창으로 클릭이 전달됩니다. 이때는 `Shift`로도 만질 수 없습니다.
@@ -49,6 +51,8 @@ Cats creep closer and reach out a paw. Dogs follow a scent and bow to invite pla
 
 - **Point out a seat** — Aim at the top of a box inside a window and hold `Shift` still for about 0.6 seconds. Your pet sits there briefly, leans when the window moves and steps aside when you type.
 - **Explore** — Pause over the nearby Dock or taskbar. In the web playground, try the fish, plant and yarn in the Workspace window. The desktop app uses pointer and window positions. It does not read the contents of other apps.
+- **Pet** — Hover over a resting pet for 0.4 seconds, then move the pointer back and forth without pressing. Cats close their eyes and turn their heads, dogs wag their tails and rabbits twitch their ears.
+- **Tap** — Once the pet is ready, click once to get a look or twice in the same spot for a paw tap. Reduce Motion skips the extra animations for stroking and double-clicking.
 - **Pick up** — Hover for 0.4 seconds or hold `Shift` and drag. The pose depends on where you grab.
 - **Resize** — Open **Settings → Size** from the tray or menu bar. Drag or scroll over the slider to choose 64–320 px. New pets start at 160 px on desktop and 85 px on the web. Your choice of pet and size persists.
 - **Focus** — Turn on **Always click through** to send clicks to the window behind the pet until you turn it off or quit. This also disables `Shift` interactions.
