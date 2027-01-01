@@ -1,4 +1,5 @@
 import './style.css';
+import { PlaygroundClock } from './clock.ts';
 import { Desktop } from './desktop.ts';
 import { dictionaries, type Key, type Lang } from './i18n.ts';
 import { setupPetPicker } from './picker.ts';
@@ -83,6 +84,7 @@ async function start(): Promise<void> {
     convention: 'mac_os',
   };
 
+  const clock = new PlaygroundClock();
   const pointer = { x: -1000, y: -1000, down: false, shift: false, movedAt: -RAMP_MS };
   let events: InputEvent[] = [];
   let windowEvents: WindowEvent[] = [];
@@ -185,7 +187,7 @@ async function start(): Promise<void> {
 
   function liveStep(): Rendered {
     const input: PetInput = {
-      now_ms: Math.round(performance.now()),
+      now_ms: Math.round(clock.now()),
       local_hour: localHour(),
       cursor: { x: pointer.x, y: pointer.y },
       primary_down: pointer.down,
@@ -255,7 +257,7 @@ async function start(): Promise<void> {
 
   function telemetry({ step, debug }: Rendered): void {
     if (drawer.hidden) return;
-    const now = replay ? replay.timeAt(replay.index) : performance.now();
+    const now = replay ? replay.timeAt(replay.index) : clock.now();
     $('#t-action').textContent = debug.contact ? t(`pet.${debug.contact}`) : t(`action.${step.action}`);
     $('#t-mode').textContent = t(`mode.${step.mode}`);
     $('#t-interest').textContent = step.interest.toFixed(2);
@@ -272,9 +274,9 @@ async function start(): Promise<void> {
   function tick(): void {
     raf = 0;
     clearTimeout(timer);
-    if (replay) return;
+    if (document.hidden || replay) return;
     last = liveStep();
-    const now = performance.now();
+    const now = clock.now();
     const { position, next_wake_ms: next } = last.step;
     const ramp = now - pointer.movedAt < RAMP_MS
       && Math.hypot(pointer.x - position.x, pointer.y - (position.y - config.size_px / 2)) <= LURE_RADIUS;
@@ -285,7 +287,7 @@ async function start(): Promise<void> {
   }
 
   function wake(): void {
-    if (replay || raf) return;
+    if (document.hidden || replay || raf) return;
     clearTimeout(timer);
     raf = requestAnimationFrame(tick);
   }
@@ -310,9 +312,10 @@ async function start(): Promise<void> {
     replayControls();
   }
 
-  function play(now: number): void {
+  function play(): void {
     replayRaf = 0;
-    if (!replay || speed === 0) return;
+    if (document.hidden || !replay || speed === 0) return;
+    const now = clock.now();
     replayClock += (now - replayStamp) * speed;
     replayStamp = now;
     let next = replay.index;
@@ -328,9 +331,9 @@ async function start(): Promise<void> {
   function resume(): void {
     cancelAnimationFrame(replayRaf);
     replayRaf = 0;
-    if (!replay || speed === 0) return;
+    if (document.hidden || !replay || speed === 0) return;
     replayClock = replay.timeAt(replay.index) - replay.timeAt(0);
-    replayStamp = performance.now();
+    replayStamp = clock.now();
     replayRaf = requestAnimationFrame(play);
   }
 
@@ -380,7 +383,7 @@ async function start(): Promise<void> {
     pointer.x = event.clientX;
     pointer.y = event.clientY;
     pointer.shift = event.shiftKey;
-    pointer.movedAt = performance.now();
+    pointer.movedAt = clock.now();
   };
 
   document.addEventListener('pointermove', (event) => {
@@ -473,7 +476,7 @@ async function start(): Promise<void> {
     if (event.key === 'Shift') shift(false);
   }, true);
   window.addEventListener('blur', () => {
-    inputLost = pointer.down;
+    inputLost ||= pointer.down;
     pointer.down = false;
     shift(false);
   });
@@ -484,7 +487,7 @@ async function start(): Promise<void> {
     desktop.layout(area);
     drawer.style.top = `${area.y + 4}px`;
     displaysDirty = windowsDirty = true;
-    if (replay) showReplay();
+    if (replay && !document.hidden) showReplay();
     else wake();
   };
   window.addEventListener('resize', relayout);
@@ -560,8 +563,30 @@ async function start(): Promise<void> {
     store('hint', 'off');
   });
 
+  const visibilityChanged = () => {
+    clock.setHidden(document.hidden);
+    if (document.hidden) {
+      cancelAnimationFrame(raf);
+      cancelAnimationFrame(replayRaf);
+      raf = replayRaf = 0;
+      clearTimeout(timer);
+      clearTimeout(readoutTimer);
+      events = [];
+      inputLost = true;
+      consumed = pointer.down = false;
+      pointer.movedAt = -RAMP_MS;
+      shift(false);
+    } else if (replay) {
+      showReplay();
+      if (speed && replay.index < replay.length - 1) replayRaf = requestAnimationFrame(play);
+    } else {
+      wake();
+    }
+  };
+  document.addEventListener('visibilitychange', visibilityChanged);
   replayControls();
-  tick();
+  if (document.hidden) visibilityChanged();
+  else tick();
 }
 
 translate();
