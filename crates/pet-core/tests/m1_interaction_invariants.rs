@@ -356,13 +356,17 @@ fn petting_ignores_jitter_and_stops_on_interrupts() {
         0.25,
     );
     assert!(!quiet.out.overlay.active);
-    for interrupt in 0..5 {
+    for interrupt in 0..6 {
         let mut sim = stroke_pet(PetConfig::default(), 0.25);
         assert!(sim.out.overlay.active);
         match interrupt {
             0 => sim.engine.set_click_through(true),
             1 => sim.input.events.push(InputEvent::KeyActivity),
             2 => sim.input.primary_down = true,
+            4 => sim.engine.set_config(PetConfig {
+                reduced_motion: true,
+                ..Default::default()
+            }),
             3 => sim.engine.set_config(PetConfig {
                 size_px: 64.,
                 ..Default::default()

@@ -390,7 +390,7 @@ pub struct PetEngine {
     stride_phase: f32,
     hold: Option<HoldSession>,
     press: Option<Press>,
-    button_down: bool,
+    button_was_up: bool,
     click_through: bool,
     guard: InteractionGuard,
     fullscreen: FullscreenGuard,
@@ -452,7 +452,7 @@ impl PetEngine {
             stride_phase: 0.0,
             hold: None,
             press: None,
-            button_down: false,
+            button_was_up: false,
             click_through: false,
             guard: InteractionGuard::default(),
             fullscreen: FullscreenGuard::new(),
@@ -651,8 +651,6 @@ impl PetEngine {
     }
 
     pub fn step(&mut self, input: &PetInput) -> StepOutput {
-        let just_pressed = self.started && input.primary_down && !self.button_down;
-        self.button_down = input.primary_down;
         let dt_ms = if self.started {
             input.now_ms.saturating_sub(self.now_ms)
         } else {
@@ -677,7 +675,11 @@ impl PetEngine {
                 self.guard.note_key(self.now_ms);
             }
         }
-        if self.hidden || input.resumed_from_sleep || topology_changed || input.input_lost {
+        let interrupted =
+            self.hidden || input.resumed_from_sleep || topology_changed || input.input_lost;
+        let just_pressed = self.button_was_up && input.primary_down;
+        self.button_was_up = !interrupted && !input.primary_down;
+        if interrupted {
             self.guard.cancel_pointer();
             self.press = None;
         }
@@ -1525,7 +1527,7 @@ impl PetEngine {
         topology_changed: bool,
         just_pressed: bool,
     ) -> GuardDecision {
-        if self.click_through {
+        if self.click_through || input.input_lost || topology_changed {
             return GuardDecision::default();
         }
         let bounds = self.bounds();
@@ -1534,7 +1536,7 @@ impl PetEngine {
             && self.press.is_none()
             && self.hold.is_none()
             && !input.events.contains(&InputEvent::PrimaryDown);
-        let mut passed = sampled && just_pressed && !topology_changed && !input.input_lost;
+        let mut passed = sampled && just_pressed;
         let frame = GuardFrame {
             now_ms: self.now_ms,
             over_pet: over && !sampled,

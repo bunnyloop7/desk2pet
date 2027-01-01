@@ -1498,3 +1498,77 @@ fn queued_native_taps_play_a_single_paw_response() {
         assert!(output(&rig).hold.is_none());
     }
 }
+
+#[test]
+fn native_polling_catches_a_stroke_then_stops_redrawing() {
+    use pet_desktop::native::{wait_timeout, RenderGate};
+    for platform in [MAC, WINDOWS] {
+        let dir = TempDir::new("idle-stroke");
+        let mut rig = Rig::start(&dir, mock(platform));
+        rig.menu(MenuAction::Sit);
+        rig.run(2200);
+        let size = rig.host.engine_config().size_px;
+        let foot = output(&rig).position;
+        let center = Point::new(foot.x, foot.y - size / 2.);
+        rig.host.backend_mut().cursor.pos = center;
+        rig.run(2600);
+        assert_eq!(output(&rig).cursor_poll_hz, 5);
+        assert!(output(&rig).input_window_enabled);
+        let mut gate = RenderGate::default();
+        let start = rig.mono_ms;
+        let mut drawing = 0;
+        let mut active = None;
+        while rig.mono_ms - start < 2000 {
+            let out = output(&rig);
+            let elapsed = rig.mono_ms - start;
+            let drawn = gate.admit(
+                out,
+                rig.host.backend().last_frame.as_ref().unwrap(),
+                size as u32,
+            );
+            if out.overlay.active {
+                active.get_or_insert(elapsed);
+                drawing += usize::from(drawn);
+            }
+            if elapsed > 1600 {
+                assert!(!drawn);
+                assert!(!out.overlay.active);
+            }
+            let delay = wait_timeout(
+                rig.mono_ms,
+                out.next_wake_ms,
+                out.cursor_poll_hz,
+                None,
+                None,
+            )
+            .unwrap()
+            .as_millis() as u64;
+            let t = ((elapsed + delay) as f32 / 200.).min(2.);
+            rig.host.backend_mut().cursor.pos.x = center.x + size * 0.25 * (1. - (1. - t).abs());
+            rig.tick(delay);
+        }
+        assert!((300..=500).contains(&active.unwrap()));
+        assert!(drawing >= 40, "{drawing}");
+    }
+}
+
+#[test]
+fn losing_button_state_during_a_drag_cannot_invent_a_click() {
+    for platform in [MAC, WINDOWS] {
+        let dir = TempDir::new("lost-button-state");
+        let mut rig = Rig::start(&dir, mock(platform));
+        rig.tick(16);
+        let foot = output(&rig).position;
+        rig.host.backend_mut().cursor.pos = Point::new(foot.x, foot.y - 60.);
+        rig.host.backend_mut().cursor.primary_down = true;
+        rig.tick(32);
+        rig.host.backend_mut().cursor.primary_down = false;
+        rig.send(PlatformEvent::InputLost);
+        for down in [true, false, true, false] {
+            rig.host.backend_mut().cursor.primary_down = down;
+            rig.tick(32);
+        }
+        assert_eq!(output(&rig).position, foot);
+        assert_ne!(output(&rig).action, ActionKind::Walk);
+    }
+}
