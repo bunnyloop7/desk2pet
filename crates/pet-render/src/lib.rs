@@ -10,7 +10,7 @@ pub use palette::{
 };
 pub use pose::{build_frame, build_frame_with_look};
 pub use raster::{
-    raster_side_px, rasterize_frame, CachePlan, FrameBudgetTracker, RenderStrategy, RgbaBuffer,
-    CACHE_CAP_BYTES, MAX_LIVE_RASTER_PX,
+    raster_side_px, rasterize_frame, rasterize_frame_at, CachePlan, FrameBudgetTracker,
+    RenderStrategy, RgbaBuffer, CACHE_CAP_BYTES, MAX_LIVE_RASTER_PX,
 };
 pub use scene::{PartKind, PartTransform, PetVisualFrame, ShapePrimitive, Style};

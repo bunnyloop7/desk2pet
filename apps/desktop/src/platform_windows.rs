@@ -9,7 +9,7 @@ use pet_core::{
     FullscreenSignal, InputEvent, PhysicalDisplay, PlatformConvention, Point, Rect, StepOutput,
     TrackedWindowEvent, WindowSnapshot, WindowsFullscreenSignal, FRAME_MS, MIN_VISIBLE_ALPHA,
 };
-use pet_render::{rasterize_frame, PetVisualFrame};
+use pet_render::{rasterize_frame, rasterize_frame_at, PetVisualFrame};
 use windows_sys::Win32::Foundation::{
     CloseHandle, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
 };
@@ -73,8 +73,8 @@ use crate::backend::{
 use crate::menu::MenuItem;
 use crate::menu_dispatch::{build_menu, MenuCommands, MenuSink};
 use crate::native::{
-    convert_pixels, hit_rect, logical_to_physical, picture_rect, raster_side, NativeShell,
-    RenderGate,
+    convert_pixels, hit_rect, logical_to_physical, picture_rect, raster_side, snap_picture,
+    NativeShell, RenderGate,
 };
 use crate::shortcut::parse_shortcut;
 
@@ -532,13 +532,25 @@ impl Layout {
     }
 
     fn pixels(&self, rect: Rect, anchor: Point, scale: f32) -> PixelRect {
+        self.aligned_pixels(rect, anchor, scale).0
+    }
+
+    fn aligned_pixels(&self, rect: Rect, anchor: Point, scale: f32) -> (PixelRect, [f32; 2]) {
         let base = logical_to_physical(anchor, &self.physical, &self.logical);
-        PixelRect {
-            x: (base.x + (rect.x - anchor.x) * scale).round() as i32,
-            y: (base.y + (rect.y - anchor.y) * scale).round() as i32,
-            width: raster_side(rect.width, scale) as i32,
-            height: raster_side(rect.height, scale) as i32,
-        }
+        let origin = Point::new(
+            base.x + (rect.x - anchor.x) * scale,
+            base.y + (rect.y - anchor.y) * scale,
+        );
+        let (point, offset) = snap_picture(origin, 1.0);
+        (
+            PixelRect {
+                x: point.x as i32,
+                y: point.y as i32,
+                width: raster_side(rect.width, scale) as i32,
+                height: raster_side(rect.height, scale) as i32,
+            },
+            offset,
+        )
     }
 }
 
@@ -934,8 +946,8 @@ impl Surface {
         }
     }
 
-    fn present(&mut self, window: HWND, frame: &PetVisualFrame) -> bool {
-        let buffer = rasterize_frame(frame, self.side, self.side);
+    fn present(&mut self, window: HWND, frame: &PetVisualFrame, offset: [f32; 2]) -> bool {
+        let buffer = rasterize_frame_at(frame, self.side, self.side, offset);
         let bytes = convert_pixels(buffer.data, true);
         let size = SIZE {
             cx: self.side as i32,
@@ -1080,7 +1092,7 @@ impl WindowsBackend {
         })
     }
 
-    fn draw(&mut self, frame: &PetVisualFrame, side: u32) -> bool {
+    fn draw(&mut self, frame: &PetVisualFrame, side: u32, offset: [f32; 2]) -> bool {
         if self
             .surface
             .as_ref()
@@ -1091,7 +1103,7 @@ impl WindowsBackend {
         let window = self.picture.window;
         self.surface
             .as_mut()
-            .is_some_and(|surface| surface.present(window, frame))
+            .is_some_and(|surface| surface.present(window, frame, offset))
     }
 
     fn unregister_hotkeys(&mut self) {
@@ -1290,18 +1302,24 @@ impl PlatformBackend for WindowsBackend {
         };
         let scale = self.layout.scale_of(&output.display_id);
         let side = raster_side(frame.size_px, scale);
-        if self.gate.admit(output, frame, side) {
-            if self.draw(frame, side) {
+        let (rect, residual) = self.layout.aligned_pixels(
+            picture_rect(output.position, frame.size_px),
+            output.position,
+            scale,
+        );
+        let offset = if output.action.is_stride_locked() {
+            residual
+        } else {
+            [0.0; 2]
+        };
+        if self.gate.admit_at(output, frame, side, offset) {
+            if self.draw(frame, side, offset) {
                 self.frames += 1;
             } else {
                 self.gate.reset();
             }
         }
-        self.picture.place(self.layout.pixels(
-            picture_rect(output.position, frame.size_px),
-            output.position,
-            scale,
-        ));
+        self.picture.place(rect);
         self.picture.show();
         if output.input_window_enabled {
             self.input.place(self.layout.pixels(

@@ -165,6 +165,59 @@ fn the_loop_sleeps_until_the_earliest_deadline() {
 }
 
 #[test]
+fn slow_strides_advance_even_when_the_panel_has_not_moved_a_pixel() {
+    use pet_core::{ActionKind, PetConfig};
+    use pet_desktop::native::snap_picture;
+    use pet_render::{build_frame, rasterize_frame_at, PetAppearance};
+
+    let dir = TempDir::new("fractions");
+    let mut rig = Rig::start(&dir, mock(PlatformConvention::MacOs));
+    rig.tick(16);
+    let mut output = rig.host.backend().last_output.clone().unwrap();
+    output.action = ActionKind::Walk;
+    output.blend = None;
+    let config = PetConfig {
+        size_px: 64.0,
+        ..Default::default()
+    };
+    let frame = build_frame(&output, &config, &PetAppearance::default());
+    let mut gate = RenderGate::default();
+    assert!(gate.admit_at(&output, &frame, 64, [0.0; 2]));
+    assert!(gate.admit_at(&output, &frame, 64, [0.4, 0.0]));
+    assert!(!gate.admit_at(&output, &frame, 64, [0.4, 0.0]));
+
+    // Measure the center of the rendered alpha mask across negative
+    // monitor coordinates and integer window boundaries, not just the math.
+    for scale in [1.0, 1.25, 2.0] {
+        let side = raster_side(config.size_px, scale);
+        let mut last = None;
+        let mut max_error = 0_f64;
+        for tick in 0..26 {
+            let x = tick as f32 * 0.4 - 5.1;
+            let (origin, offset) = snap_picture(Point::new(x, -x), scale);
+            let buffer = rasterize_frame_at(&frame, side, side, offset);
+            let (mut mx, mut my, mut mass) = (0.0, 0.0, 0.0);
+            for (i, pixel) in buffer.data.as_chunks::<4>().0.iter().enumerate() {
+                let a = f64::from(pixel[3]);
+                mx += f64::from(i as u32 % side) * a;
+                my += f64::from(i as u32 / side) * a;
+                mass += a;
+            }
+            let x = f64::from(origin.x) + mx / mass / f64::from(scale);
+            let y = f64::from(origin.y) + my / mass / f64::from(scale);
+            if let Some((prev_x, prev_y)) = last {
+                max_error = max_error
+                    .max(f64::abs(x - prev_x - 0.4))
+                    .max(f64::abs(y - prev_y + 0.4));
+            }
+            last = Some((x, y));
+        }
+        println!("scale {scale}: peak 0.4px step error {max_error:.4}");
+        assert!(max_error < 0.05, "{scale}: {max_error:.4}");
+    }
+}
+
+#[test]
 fn an_unchanged_picture_is_not_drawn_again() {
     let dir = TempDir::new("gate");
     let mut rig = Rig::start(&dir, mock(PlatformConvention::MacOs));

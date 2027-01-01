@@ -108,7 +108,7 @@ pub(super) unsafe extern "C" fn select_pet(_: Id, _: Sel, sender: Id) {
 
 unsafe fn gallery(view: Id, target: Id, form: &SettingsForm) {
     for (i, (look, item)) in native::portraits(form).enumerate() {
-        let Some(cg) = image(&native::portrait(look), 70) else {
+        let Some(cg) = image(&native::portrait(look), 70, [0.0; 2]) else {
             continue;
         };
         let size = CgSize {

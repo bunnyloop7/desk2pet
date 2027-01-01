@@ -47,6 +47,17 @@ pub fn picture_rect(position: Point, size: f32) -> Rect {
     )
 }
 
+/// AppKit uses points for frame origins. Layered Win32 windows already
+/// use physical pixels, so their origin is split with a unit scale.
+pub fn snap_picture(origin: Point, scale: f32) -> (Point, [f32; 2]) {
+    let snapped = Point::new(origin.x.round(), origin.y.round());
+    let residual = [
+        (origin.x - snapped.x) * scale,
+        (origin.y - snapped.y) * scale,
+    ];
+    (snapped, residual)
+}
+
 pub fn hit_rect(position: Point, size: f32) -> Rect {
     Rect::new(position.x - size / 2.0, position.y - size, size, size)
 }
@@ -113,8 +124,8 @@ impl RestPose {
 
 #[derive(Debug, PartialEq)]
 enum Drawn {
-    Still(RestPose),
-    Moving(PetVisualFrame),
+    Still(RestPose, [f32; 2]),
+    Moving(PetVisualFrame, [f32; 2]),
 }
 
 #[derive(Debug, Default)]
@@ -124,14 +135,24 @@ pub struct RenderGate {
 
 impl RenderGate {
     pub fn admit(&mut self, output: &StepOutput, frame: &PetVisualFrame, side: u32) -> bool {
+        self.admit_at(output, frame, side, [0.0; 2])
+    }
+
+    pub fn admit_at(
+        &mut self,
+        output: &StepOutput,
+        frame: &PetVisualFrame,
+        side: u32,
+        offset: [f32; 2],
+    ) -> bool {
         let next = if let Some(pose) = RestPose::of(output, frame.size_px) {
-            Drawn::Still(pose)
+            Drawn::Still(pose, offset)
         } else {
-            if matches!(&self.last, Some((Drawn::Moving(last), previous)) if last == frame && *previous == side)
+            if matches!(&self.last, Some((Drawn::Moving(last, delta), previous)) if *previous == side && *delta == offset && last == frame)
             {
                 return false;
             }
-            Drawn::Moving(frame.clone())
+            Drawn::Moving(frame.clone(), offset)
         };
         let next = Some((next, side));
         if self.last == next {

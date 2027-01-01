@@ -9,7 +9,7 @@ use pet_core::{
     covers_work_area, dock_rect_from, DisplayInfo, FullscreenGuard, FullscreenSignal, InputEvent,
     PlatformConvention, Point, Rect, StepOutput, WindowSnapshot,
 };
-use pet_render::{rasterize_frame, PetVisualFrame};
+use pet_render::{rasterize_frame_at, PetVisualFrame};
 
 use crate::backend::{
     CursorSample, HotkeyId, HotkeyRegistrationResult, PlatformBackend, PlatformEnvironment,
@@ -17,7 +17,9 @@ use crate::backend::{
 };
 use crate::menu::MenuItem;
 use crate::menu_dispatch::{build_menu, MenuCommands, MenuSink};
-use crate::native::{convert_pixels, hit_rect, picture_rect, raster_side, NativeShell, RenderGate};
+use crate::native::{
+    convert_pixels, hit_rect, picture_rect, raster_side, snap_picture, NativeShell, RenderGate,
+};
 use crate::shortcut::parse_shortcut;
 
 type CfRef = *const c_void;
@@ -1045,8 +1047,8 @@ impl FullscreenWatch {
     }
 }
 
-unsafe fn image(frame: &PetVisualFrame, side: u32) -> Option<Owned> {
-    let buffer = rasterize_frame(frame, side, side);
+unsafe fn image(frame: &PetVisualFrame, side: u32, offset: [f32; 2]) -> Option<Owned> {
+    let buffer = rasterize_frame_at(frame, side, side, offset);
     let bytes = convert_pixels(buffer.data, false);
     let data = Owned::new(CFDataCreate(null(), bytes.as_ptr(), bytes.len() as isize))?;
     let provider = Owned::new(CGDataProviderCreateWithCFData(data.0))?;
@@ -1156,9 +1158,9 @@ impl MacBackend {
             .map_or(1.0, |d| d.scale_factor)
     }
 
-    fn draw(&mut self, frame: &PetVisualFrame, side: u32, scale: f32) -> bool {
+    fn draw(&mut self, frame: &PetVisualFrame, side: u32, scale: f32, offset: [f32; 2]) -> bool {
         unsafe {
-            let Some(image) = image(frame, side) else {
+            let Some(image) = image(frame, side, offset) else {
                 return false;
             };
             let transaction = class(c"CATransaction");
@@ -1362,15 +1364,23 @@ impl PlatformBackend for MacBackend {
         };
         let scale = self.scale_of(&output.display_id);
         let side = raster_side(frame.size_px, scale);
-        if self.gate.admit(output, frame, side) {
-            if self.draw(frame, side, scale) {
+        let mut rect = picture_rect(output.position, frame.size_px);
+        let offset = if output.action.is_stride_locked() {
+            let (origin, offset) = snap_picture(Point::new(rect.x, rect.y), scale);
+            rect.x = origin.x;
+            rect.y = origin.y;
+            offset
+        } else {
+            [0.0; 2]
+        };
+        if self.gate.admit_at(output, frame, side, offset) {
+            if self.draw(frame, side, scale, offset) {
                 self.frames += 1;
             } else {
                 self.gate.reset();
             }
         }
-        self.picture
-            .place(picture_rect(output.position, frame.size_px));
+        self.picture.place(rect);
         self.picture.show();
         if output.input_window_enabled {
             self.input.place(hit_rect(output.position, frame.size_px));

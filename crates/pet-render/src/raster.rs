@@ -281,6 +281,17 @@ pub fn raster_side_px(requested: u32, cap_440px: bool) -> u32 {
 }
 
 pub fn rasterize_frame(frame: &PetVisualFrame, width: u32, height: u32) -> RgbaBuffer {
+    rasterize_frame_at(frame, width, height, [0.0; 2])
+}
+
+/// Apply the fractional pixel displacement before coverage sampling so
+/// that a slow step does not have to wait for the window to move a pixel.
+pub fn rasterize_frame_at(
+    frame: &PetVisualFrame,
+    width: u32,
+    height: u32,
+    offset: [f32; 2],
+) -> RgbaBuffer {
     let width = width.min(MAX_RASTER_PX);
     let height = height.min(MAX_RASTER_PX);
     let scale = (width.min(height) as f32 / frame.size_px).max(0.0);
@@ -301,7 +312,7 @@ pub fn rasterize_frame(frame: &PetVisualFrame, width: u32, height: u32) -> RgbaB
                 .into_iter()
                 .map(|p| {
                     let [x, y] = part.apply(p);
-                    [x * scale, y * scale]
+                    [x * scale + offset[0], y * scale + offset[1]]
                 })
                 .collect();
             if let Some(color) = style.fill {
