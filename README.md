@@ -2,100 +2,78 @@
 
 [한국어](#한국어) · [English](#english)
 
-> [!NOTE]
-> **개발 진행 중(`work/v0.1.0`)입니다. 웹 놀이터와 데스크톱 코어는 로컬 빌드로 실행할 수 있으며, 배포용 설치 파일은 아직 없습니다.**
-> **Work in progress (`work/v0.1.0`). The web playground and desktop core can be built and run locally; packaged installers are not published yet.**
+![고양이, 강아지, 토끼 세 종류씩 아홉 마리 / Nine cats, dogs and rabbits](docs/pets.png)
 
 ## 한국어
 
-바탕화면에서 혼자 사는 펫입니다. 평소에는 제 할 일을 하다가 가끔 커서를 쳐다보고, 커서를 흔들어 유인하면 따라옵니다.
+창 위에서 졸다가 커서가 움직이면 귀를 쫑긋하는 바탕화면 펫입니다. Windows와 macOS에서 한 마리를 골라 함께 지낼 수 있습니다. 웹 놀이터에서는 창을 움직이고 펫을 들어 올리며 놀 수 있습니다.
 
-### 만들려는 것
+고양이는 살금살금 다가와 앞발을 내밉니다. 강아지는 코를 바닥에 대고 냄새를 쫓다가 놀자는 자세를 취합니다. 토끼는 뒷발로 바닥을 차고 뛰며 가끔 공중에서 몸을 비틉니다.
 
-- 창과 작업표시줄에 걸터앉고, 매달리고, 기어오릅니다. 창은 앉을 곳이 필요할 때만 찾습니다.
-- 목덜미, 겨드랑이, 배, 엉덩이 중 어디를 잡느냐에 따라 들리는 자세가 다릅니다. 고양이는 길게 늘어집니다.
-- 일하는 동안에는 클릭이 펫을 통과하고, 전체화면에서는 숨습니다.
-- 계정, 광고, 사용 통계가 없습니다.
+### 같이 놀기
 
-### 가장 중요한 기준
+- **자리 짚기** — 창 안에서 원하는 상자의 윗변을 가리키고 `Shift`를 약 0.6초간 누르세요. 펫이 그 높이에 잠시 앉습니다. 창을 움직이면 몸이 뒤따라 기울고, 입력을 시작하면 자리를 비웁니다.
+- **구경하기** — 가까운 Dock이나 작업 표시줄에 커서를 잠깐 멈춰 보세요. 웹 놀이터에서는 작업창의 물고기, 화분, 털실도 반응합니다. 데스크톱에서는 커서와 창의 위치를 사용합니다. 다른 앱의 화면이나 글자를 읽지 않습니다.
+- **들기** — 펫 위에서 0.4초 기다리거나 `Shift`를 누른 채 드래그하세요. 잡은 부위에 따라 자세가 달라집니다.
+- **크기 바꾸기** — 메뉴 막대나 트레이에서 **설정 → 크기**를 여세요. 손잡이를 끌거나 그 위에서 스크롤하면 64–320px 사이에서 바뀝니다. 처음 크기는 데스크톱 160px, 웹 85px입니다. 직접 정한 크기와 펫은 다시 열어도 유지됩니다.
+- **일에 집중하기** — **항상 클릭 통과**를 켜면 이번 실행 동안 펫을 눌러도 뒤의 창으로 클릭이 전달됩니다. 이때는 `Shift`로도 만질 수 없습니다.
 
-낮은 점유율과 부드러운 움직임입니다. 움직일 때는 60fps 이상, 쉴 때는 그리지 않습니다. 데스크톱 목표는 1시간 평균으로 코어 1개의 5% 이하이고, 앱과 화면 합성기가 쓰는 양을 합친 값입니다. 아직 완성된 앱으로 잰 결과는 없습니다.
+| 기본 단축키 | Windows | macOS |
+| --- | --- | --- |
+| 부르기 | `Ctrl+Alt+P` | `Ctrl+Option+P` |
+| 숨기기 | `Ctrl+Alt+H` | `Ctrl+Option+H` |
 
-### 플랫폼
+### 개발 상태와 로컬 실행
 
-| | 계획 |
-| --- | --- |
-| Windows, macOS | 화면 위에 사는 펫. 가장 먼저 만듭니다. |
-| Android | 다른 앱 위에 떠 있는 펫. 다른 앱의 창에는 앉지 못합니다. |
-| iOS | 앱 안의 놀이방과 위젯. iOS에서는 다른 앱 위에 펫을 띄울 수 없습니다. |
+`work/v0.1.0`에서 개발 중입니다. 계정, 광고, 사용 통계가 없습니다. 쉬는 동안에는 같은 그림을 다시 그리지 않습니다. 앱과 화면 합성기의 1시간 평균 사용량 목표는 CPU 한 코어의 5% 이하입니다. Windows 실기기 검증과 장시간 측정은 남아 있습니다. 여러 마리 동시 표시와 모바일은 [후속 계획](docs/DESIGN.md)입니다.
 
-### 진행 상황
+저장소 루트에서 실행하세요. 네이티브 확인은 임시 설정으로 실행한 뒤 자동 종료합니다. 로컬 개발용 ZIP은 `target/packages`에 생성됩니다. 웹 놀이터에는 Node.js 22.18 이상이 필요합니다.
 
-- [x] 설계
-- [ ] M0: Windows와 macOS에서 창 붙이기, 사용량, 부드러움 검증 (macOS 실측·크로스OS M0 하네스 구현 완료, Windows 실기기 측정 남음)
-- [x] M1: 웹 놀이터 (`crates/pet-core`, `crates/pet-render`, `crates/pet-ffi` WASM, `apps/web` 구현 및 자동 검증 완료; 체감 승인 대기)
-- [ ] M2: 데스크톱 v0.1 (`apps/desktop` 크로스OS 런타임·네이티브 macOS/Windows 오버레이·트레이·포인터 구현 완료; 설정 창 UI·패키징·Windows 실기기·72시간 계측 남음)
-
-### 로컬 실행
-
-```bash
-# Rust 전체 테스트 (pet-core, pet-render, pet-ffi, pet-platform-probe, pet-desktop)
-cargo test --workspace
-
-# M1 웹 놀이터 (WASM 빌드 포함)
-cd apps/web && npm install && npm run dev
-
-# macOS 네이티브 스모크 테스트 (임시 데이터 폴더, 1초 후 자동 종료)
-cargo run -p pet-desktop -- --smoke-native 1
+```sh
+rustup target add wasm32-unknown-unknown
+cargo test --workspace --locked
+cargo run --locked -p pet-desktop -- --smoke-native 2
+node apps/desktop/scripts/package.mjs
+npm --prefix apps/web ci
+npm --prefix apps/web run build
+npm --prefix apps/web run dev
 ```
-
-자세한 내용은 [설계 문서](docs/DESIGN.md)에 있습니다.
 
 ## English
 
-A pet that lives on your desktop. It minds its own business, glances at your cursor now and then, and follows only when you wiggle the cursor to lure it.
+A desktop pet that dozes on window ledges and perks up when your pointer moves. Choose one of nine companions on Windows or macOS, or try picking up a pet and moving windows in the web playground.
 
-### What we plan to build
+Cats creep closer and reach out a paw. Dogs follow a scent and bow to invite play. Rabbits push off with both hind feet and sometimes twist in midair.
 
-- It sits on, hangs from and climbs windows and the taskbar. It looks for windows only when it needs a place to sit.
-- How it is held depends on where you grab it: scruff, armpits, belly or bottom. The cat stretches.
-- Clicks pass through the pet while you work, and it hides in fullscreen.
-- No accounts, ads or telemetry.
+### Play and controls
 
-### What matters most
+- **Point out a seat** — Aim at the top of a box inside a window and hold `Shift` still for about 0.6 seconds. Your pet sits there briefly, leans when the window moves and steps aside when you type.
+- **Explore** — Pause over the nearby Dock or taskbar. In the web playground, try the fish, plant and yarn in the Workspace window. The desktop app uses pointer and window positions. It does not read the contents of other apps.
+- **Pick up** — Hover for 0.4 seconds or hold `Shift` and drag. The pose depends on where you grab.
+- **Resize** — Open **Settings → Size** from the tray or menu bar. Drag or scroll over the slider to choose 64–320 px. New pets start at 160 px on desktop and 85 px on the web. Your choice of pet and size persists.
+- **Focus** — Turn on **Always click through** to send clicks to the window behind the pet until you turn it off or quit. This also disables `Shift` interactions.
 
-Low CPU use and smooth motion: 60 fps or more while moving, no drawing at rest. The desktop target is a one-hour average of 5% of one CPU core or less, counting both the app and the system compositor. No finished app has been measured yet.
+| Default shortcuts | Windows | macOS |
+| --- | --- | --- |
+| Call | `Ctrl+Alt+P` | `Ctrl+Option+P` |
+| Hide | `Ctrl+Alt+H` | `Ctrl+Option+H` |
 
-### Platforms
+### Development and local builds
 
-| | Plan |
-| --- | --- |
-| Windows, macOS | A pet on top of your screen. These come first. |
-| Android | A floating pet. It cannot sit on other apps' windows. |
-| iOS | A playroom inside the app, plus widgets. iOS does not let an app draw a pet over other apps. |
+Work is in progress on `work/v0.1.0`. No accounts, ads or telemetry. The app skips identical frames at rest. The one-hour CPU target is at most 5% of one core including the compositor. Windows hardware and long-duration measurements are pending. Multiple simultaneous pets and mobile versions are on the [roadmap](docs/DESIGN.md) (Korean).
 
-### Progress
+Run these commands from the repository root. The native smoke check uses temporary settings and exits automatically. The local development ZIP goes to `target/packages`. The web playground requires Node.js 22.18 or later.
 
-- [x] Design
-- [ ] M0: verify window attachment, CPU use and smoothness on Windows and macOS (macOS measurements and cross-OS probe harness implemented; Windows hardware measurements pending)
-- [x] M1: web playground (`crates/pet-core`, `crates/pet-render`, `crates/pet-ffi` WASM, and `apps/web` implemented and verified; feel sign-off pending)
-- [ ] M2: desktop v0.1 (`apps/desktop` cross-OS runtime, native macOS/Windows overlay, tray, and pointer handling implemented; settings UI, packaging, Windows runtime checks, and 72h soak pending)
-
-### Local development
-
-```bash
-# Run all Rust workspace tests
-cargo test --workspace
-
-# Run the M1 WASM web playground
-cd apps/web && npm install && npm run dev
-
-# Run the isolated native desktop smoke check (temp data dir, exits after 1s)
-cargo run -p pet-desktop -- --smoke-native 1
+```sh
+rustup target add wasm32-unknown-unknown
+cargo test --workspace --locked
+cargo run --locked -p pet-desktop -- --smoke-native 2
+node apps/desktop/scripts/package.mjs
+npm --prefix apps/web ci
+npm --prefix apps/web run build
+npm --prefix apps/web run dev
 ```
-
-See the [design document](docs/DESIGN.md) (Korean) for details.
 
 ## License
 
-[MIT](LICENSE). Character artwork, when added, will state its own terms.
+Code is licensed under [MIT](LICENSE). Character artwork terms will be listed separately.
