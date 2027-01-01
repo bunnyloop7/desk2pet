@@ -27,6 +27,10 @@ pub enum MotionVariant {
     Listen,
     WashFace,
     NoseWiggle,
+    Inspect,
+    ReachOver,
+    Spring,
+    GlanceUp,
 }
 
 impl MotionVariant {
@@ -45,6 +49,18 @@ impl MotionVariant {
             (Dog, Sit | Stand) => [SniffAir, ShakeOff, PlayBow],
             (Rabbit, Sit | Stand) => [Listen, WashFace, NoseWiggle],
             _ => [Regular; 3],
+        }
+    }
+
+    /// Portion of a ledge jump spent gathering the hind legs before takeoff.
+    pub fn takeoff(self, species: PetSpecies) -> f32 {
+        if self != Self::Spring {
+            return 0.0;
+        }
+        match species {
+            PetSpecies::Cat => 0.30,
+            PetSpecies::Dog => 0.21,
+            PetSpecies::Rabbit => 0.28,
         }
     }
 

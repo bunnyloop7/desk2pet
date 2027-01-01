@@ -13,6 +13,106 @@ impl Posing<'_> {
         let reach = |v: &mut f32, target: f32| *v += (target - *v) * hold;
         let nod = pulse(phase, 0.16, 0.33, 0.54) + pulse(phase, 0.50, 0.67, 0.86);
         match variation {
+            GlanceUp => {
+                let turn = pulse(phase, 0.10, 0.39, 0.87);
+                r.head_y -= 0.032 * turn;
+                r.head_rot -= 0.22 * turn;
+                r.wide = 0.80 * hold;
+                r.ear_left += 0.29 * pulse(phase, 0.0, 0.22, 0.53);
+                r.ear_right -= 0.32 * pulse(phase, 0.07, 0.38, 0.67);
+                match self.design.species() {
+                    PetSpecies::Cat => {
+                        r.fore_pad = 0.79 * turn;
+                        r.front_near_px += 0.17 * turn;
+                        r.front_near_py -= 0.25 * turn;
+                        r.tail_2 -= 0.5 * hold;
+                    }
+                    PetSpecies::Dog => {
+                        r.head_rot += 0.58 * pulse(phase, 0.42, 0.69, 0.93);
+                        r.gape = 0.69 * turn;
+                        r.tail_1 += 0.53 * (a * 3.0).sin() * hold;
+                    }
+                    PetSpecies::Rabbit => {
+                        r.ear_left += 0.56 * turn;
+                        r.nose_lift = 0.014 * (a * 4.0).sin() * hold;
+                        r.front_near_py -= 0.113 * turn;
+                        r.front_far_py -= 0.101 * turn;
+                    }
+                }
+            }
+            Inspect | ReachOver => {
+                let reach = variation == ReachOver;
+                let (delay, tilt, depth) = match self.design.species() {
+                    PetSpecies::Cat => (0.05, 0.24, 0.085),
+                    PetSpecies::Dog => (0.0, 0.36, 0.061),
+                    PetSpecies::Rabbit => (0.13, 0.13, 0.105),
+                };
+                let lean = pulse(phase, delay, 0.39 + delay, 0.94);
+                let check = pulse(phase, 0.49, 0.67, 0.86);
+                let settle = pulse(phase, 0.75, 0.86, 0.99);
+                r.head_x += 0.066 * lean;
+                r.head_y += depth * lean;
+                r.head_rot += tilt * lean;
+                r.torso_rot += 0.13 * lean;
+                r.yaw += 0.27 * hold;
+                r.wide = 0.78 * hold;
+                r.eye_open -= pulse(phase, 0.775, 0.831, 0.902);
+                r.happy = settle;
+                match self.design.species() {
+                    PetSpecies::Cat => {
+                        let pat = pulse(phase, 0.37, 0.54, 0.79);
+                        r.ear_right += 0.30 * pulse(phase, 0.06, 0.24, 0.39);
+                        r.ear_left -= 0.26 * check;
+                        r.tail_2 += 0.55 * (a * 1.5 - 0.5).sin() * hold;
+                        if reach {
+                            r.head_x -= 0.033 * pat;
+                            r.front_near_px += 0.258 * pat;
+                            r.front_near_py -= 0.087 * pulse(phase, 0.28, 0.405, 0.52)
+                                + 0.053 * pulse(phase, 0.60, 0.72, 0.83);
+                            r.fore_pad = 0.56 * pat;
+                        } else {
+                            r.head_rot -= 0.46 * check;
+                            r.head_y += 0.07 * check;
+                            r.gape = 0.54 * check;
+                        }
+                    }
+                    PetSpecies::Dog => {
+                        r.ear_left += 0.44 * lean;
+                        r.ear_right -= 0.38 * check;
+                        r.tail_1 += 0.58 * hold * (a * 3.0).sin();
+                        r.tail_2 += 0.76 * hold * (a * 3.0 - 0.8).sin();
+                        if reach {
+                            let sniff = 0.5 - 0.5 * (a * 4.0).cos();
+                            r.head_y += (0.067 + 0.027 * sniff) * lean;
+                            r.head_x += 0.037 * lean;
+                            r.front_near_px += 0.14 * lean;
+                            r.front_near_py -= 0.072 * check;
+                        } else {
+                            r.head_rot -= 0.65 * check;
+                            r.yaw -= 0.70 * check;
+                            r.gape = 0.73 * check;
+                            r.front_near_py -= 0.096 * check;
+                        }
+                    }
+                    PetSpecies::Rabbit => {
+                        r.nose_lift = 0.018 * (a * 5.0).sin() * hold;
+                        r.ear_left += 0.64 * pulse(phase, 0.03, 0.30, 0.67);
+                        r.ear_right -= 0.52 * check;
+                        if reach {
+                            r.head_y += 0.087 * check;
+                            r.front_near_px += 0.132 * lean;
+                            r.front_far_px += 0.102 * lean;
+                            r.torso_rot -= 0.073 * lean;
+                        } else {
+                            r.head_rot -= 0.45 * check;
+                            r.head_y -= 0.076 * check;
+                            r.front_near_py -= 0.144 * check;
+                            r.front_far_py -= 0.124 * check;
+                            r.front_near_px -= 0.017 * check;
+                        }
+                    }
+                }
+            }
             WashPaw => {
                 r.head_y += 0.034 * hold + 0.053 * nod;
                 r.head_rot += 0.16 * hold;

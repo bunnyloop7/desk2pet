@@ -204,6 +204,9 @@ impl Posing<'_> {
         } else {
             0.0
         };
+        let takeoff = variation.takeoff(self.design.species());
+        let progress = phase;
+        let phase = ((phase - takeoff) / (1.0 - takeoff)).max(0.0);
         let wave = (TAU * phase).sin();
         let bump = (PI * phase).sin().max(0.0);
         let mut r = standing();
@@ -454,6 +457,26 @@ impl Posing<'_> {
             r.back_far_px += lag * ahead;
         }
         self.anatomy(&mut r, action, phase, variation);
+        if action == Jump && takeoff > 0.0 && progress < takeoff + 0.14 {
+            let mut gather = self.pose(Stand, 0.0, MotionVariant::Regular);
+            let weight = smoothstep((progress / takeoff).clamp(0.0, 1.0));
+            let (compression, lift) = match self.design.species() {
+                PetSpecies::Cat => (0.073, 0.0),
+                PetSpecies::Dog => (0.032, 0.089),
+                PetSpecies::Rabbit => (0.058, 0.013),
+            };
+            gather.torso_sx -= weight * 0.16;
+            gather.torso_y += weight * compression;
+            gather.head_y += weight * (compression - lift);
+            gather.head_rot -= weight * 0.15;
+            gather.head_x -= weight * 0.025;
+            gather.front_near_py -= weight * lift;
+            gather.front_far_py -= weight * lift * 0.75;
+            gather.ear_flat += weight * 0.43;
+            gather.tail_1 += weight * 0.33;
+            let release = smoothstep(((progress - takeoff + 0.06) / 0.20).clamp(0.0, 1.0));
+            r = gather.blend(&r, release);
+        }
         if matches!(action, Stand | Sit) {
             self.gesture(&mut r, variation, phase);
         }
@@ -868,6 +891,23 @@ pub fn build_frame_with_look(
     if let Some(turn) = tracking.turn {
         rig.turn(turn, ahead);
     }
+    // Feet follow the ledge exactly. The upper body trails it, with a
+    // stronger response in loose ears and a counterbalancing tail.
+    let sway = overlay.support_lag.x * ahead;
+    let bob = overlay.support_lag.y;
+    let loose = match design.species() {
+        PetSpecies::Dog => 0.50,
+        PetSpecies::Rabbit => 0.36,
+        PetSpecies::Cat => 0.14,
+    };
+    rig.head_x += 0.044 * sway;
+    rig.head_y += 0.024 * bob;
+    rig.head_rot += 0.127 * sway;
+    rig.torso_rot += 0.084 * sway;
+    rig.torso_x += 0.018 * sway;
+    rig.ear_left += loose * (sway - 0.32 * bob);
+    rig.ear_right += loose * (sway + 0.32 * bob);
+    rig.tail_2 -= 0.49 * sway - 0.22 * bob;
     rig.eye_open *= 1.0 - finite(overlay.blink_amount).clamp(0.0, 1.0);
     rig.ear_right += finite(overlay.ear_twitch) * 0.35;
     rig.ear_left -= finite(overlay.ear_twitch) * 0.2;

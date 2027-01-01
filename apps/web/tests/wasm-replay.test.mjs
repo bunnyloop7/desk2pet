@@ -208,3 +208,25 @@ test('shrinking a pet shrinks its interactive area without losing the four grips
     engine.free();
   }
 });
+
+test('a shelf inside a window gets a landing and a timed response at the indicated icon', () => {
+  for (const look of ['ink', 'corgi', 'lop']) {
+    const pet = PetWasmClient.create(module, SEED, { ...config, look }, displays);
+    const cursor = { x: 250, y: 506 };
+    const pointed_box = { x: 150, y: 470, width: 260, height: 80 };
+    let refresh = false;
+    const reactions = [];
+    for (let now_ms = 0; now_ms < 3900; now_ms += 16) {
+      const { step, debug } = pet.step({ now_ms, local_hour: 14, cursor, pointed_box,
+        ...(refresh ? { windows: [window] } : {}) });
+      refresh = step.requests.includes('QueryWindowList');
+      if (debug.inspection) {
+        assert.deepEqual(debug.inspection[0], cursor);
+        assert.equal(step.position.y, pointed_box.y);
+        reactions.push(debug.inspection[1]);
+      }
+    }
+    assert.ok(reactions.includes(0.5) && reactions.at(-1) > 0.98);
+    pet.free();
+  }
+});

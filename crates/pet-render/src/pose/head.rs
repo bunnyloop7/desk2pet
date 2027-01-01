@@ -30,7 +30,7 @@ impl Painter<'_> {
                 PetLook::Ginger => (0.86, 0.089),
                 PetLook::Calico if side < 0.0 => (0.99, 0.08),
                 PetLook::Calico => (0.90, 0.226),
-                _ => (1.0, 0.0),
+                _ => (0.91, side * 0.062),
             };
             let tilt = lean + side * 0.71 * rig.ear_flat + twitch * 0.53;
             let (dx, dy) = rotate(
@@ -47,7 +47,7 @@ impl Painter<'_> {
             let middle_y = -0.207 + 0.057 * rig.ear_flat + 0.027 * far;
             // Cut the tip along its two tangents, keeping the cheek continuous as the ear folds.
             let peak = y - 0.045;
-            let round = 0.48;
+            let round = 0.54;
             let top = [
                 [
                     outer,
@@ -73,7 +73,7 @@ impl Painter<'_> {
             left[0],
             left[1],
             left[2],
-            [-0.072 * turn, -0.127, right[2][2], right[2][3]],
+            [-0.072 * turn, -0.159, right[2][2], right[2][3]],
             [right[2][0], right[2][1], right[1][2], right[1][3]],
             [right[1][0], right[1][1], right[0][2], right[0][3]],
             [right[0][0], right[0][1], 0.218 - 0.009 * turn, -0.065],
@@ -117,7 +117,7 @@ impl Painter<'_> {
             let (dx, dy) = rotate(tip.0 * scale.0, tip.1 * scale.1, rig.head_rot);
             let far = (turn * side).max(0.0);
             let tint = if self.design == PetLook::Ink {
-                Color::rgb(0x626075)
+                Color::rgb(0xbb8187)
             } else {
                 c.paw_pad.mix(c.accent, 0.25)
             };
@@ -487,9 +487,17 @@ impl Painter<'_> {
                 shapes.push(self.ellipse(
                     pupil_x,
                     pupil_y,
-                    w * (0.68 - 0.168 * far * far),
-                    h * 0.714,
+                    w * (0.733 + 0.048 * rig.wide - 0.168 * far * far),
+                    h * (0.772 + 0.047 * rig.wide),
                     Self::flat(ink.fade(alpha)),
+                ));
+                // One small reflection follows the pupil, dimming under the eyelid.
+                shapes.push(self.ellipse(
+                    pupil_x - w * 0.21,
+                    pupil_y - h * 0.26,
+                    w * 0.157,
+                    h * 0.168,
+                    Self::flat(Color::rgb(0xfff4dc).fade(alpha * open * 0.90)),
                 ));
             }
             let pen = if dark { c.eyes } else { ink };
@@ -569,6 +577,14 @@ impl Painter<'_> {
                     Color::rgb(0x704034)
                 };
                 let gape = rig.gape;
+                if rig.happy > 0.0 && gape < 0.2 {
+                    let pen = if dark { Color::rgb(0xffe5ca) } else { nose };
+                    shapes.push(self.arc_line(
+                        (-0.031, 0.091),
+                        &[[-0.023, 0.108, 0.0, 0.084], [0.023, 0.108, 0.031, 0.091]],
+                        self.line(pen.fade(rig.happy * (1.0 - gape * 5.0)), 0.008),
+                    ));
+                }
                 if gape > 0.0 {
                     shapes.push(self.ellipse(
                         0.0,

@@ -188,6 +188,7 @@ async function start(): Promise<void> {
       events,
       window_events: windowEvents,
       active_window: desktop.activeRect(),
+      pointed_box: desktop.pointedBox(pointer.x, pointer.y),
       summon,
       hide,
       commands,
@@ -234,6 +235,7 @@ async function start(): Promise<void> {
 
   function present(result: Rendered): void {
     renderer.draw(result);
+    desktop.react(result.debug.inspection);
     const { step } = result;
     const grab = !replay && step.input_window_enabled && overPet();
     document.body.dataset.cursor = !replay && step.hold ? 'grabbing' : grab ? 'grab'

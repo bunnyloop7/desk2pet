@@ -514,6 +514,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
             windows,
             window_events: gathered.window_events,
             active_window: self.active_window,
+            pointed_box: None,
             fullscreen,
             displays_changed,
             resumed_from_sleep: gathered.resumed,

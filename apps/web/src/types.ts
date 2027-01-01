@@ -77,6 +77,7 @@ export interface PetInput {
   windows?: WindowSnapshot[];
   window_events?: WindowEvent[];
   active_window?: Rect | null;
+  pointed_box?: Rect;
   displays_changed?: DisplayInfo[];
   summon?: boolean;
   hide?: boolean;
@@ -125,6 +126,7 @@ export interface Rendered {
   frame: { size_px: number; parts: Part[]; bounding_box: Rect };
   debug: {
     grab_zone: GrabZone | null;
+    inspection?: [Point, number];
     surfaces: { window_id: number | null; kind: string; span_start: number; span_end: number; anchor_coord: number }[];
   };
 }

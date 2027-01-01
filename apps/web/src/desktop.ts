@@ -1,5 +1,5 @@
 import type { Key } from './i18n.ts';
-import type { Rect, WindowEvent, WindowSnapshot } from './types.ts';
+import type { Point, Rect, WindowEvent, WindowSnapshot } from './types.ts';
 
 export interface MockWindow {
   id: number;
@@ -26,6 +26,7 @@ export class Desktop {
   private area: Rect = { x: 0, y: 0, width: 0, height: 0 };
   private readonly hooks: DesktopHooks;
   private readonly pills: HTMLElement;
+  private reacting?: SVGSVGElement;
   private readonly restore: HTMLButtonElement;
 
   constructor(root: HTMLElement, hooks: DesktopHooks) {
@@ -34,7 +35,32 @@ export class Desktop {
     this.restore = document.querySelector('#restore')!;
     this.windows = [
       this.build(root, 1, 'window.notes', 'Notes', '<textarea data-i18n-placeholder="notes.placeholder" spellcheck="false"></textarea>'),
-      this.build(root, 2, 'window.work', 'Workspace', '<div class="sketch"><svg viewBox="0 0 200 120" aria-hidden="true"><circle cx="100" cy="60" r="46"/><path d="M100 60V28M100 60l24 14M20 108c30-22 52 8 84-8s50-10 76 0"/></svg><p data-i18n="work.caption"></p></div>'),
+      this.build(root, 2, 'window.work', 'Workspace', `
+        <div class="sketch">
+          <div class="shelf" aria-hidden="true">
+            <svg viewBox="0 0 60 60">
+              <path d="M17 30C25 15 44 18 50 30C44 43 25 45 17 30L9 38V22Z" fill="#82b3cd"/>
+              <path d="M28 23Q33 30 28 37M24 25Q28 30 24 35" fill="none" stroke="#e1f3fc" stroke-width="2.6"/>
+              <circle cx="41" cy="28" r="2.2" fill="#32465a"/>
+              <circle cx="49" cy="17" r="3" fill="#b3d7eb"/>
+            </svg>
+            <svg viewBox="0 0 60 60">
+              <path d="M30 36C31 26 30 17 40 14" fill="none" stroke="#5b8663" stroke-width="3"/>
+              <path d="M30 29Q13 30 11 14Q29 12 30 29" fill="#95b977"/>
+              <path d="M30 24Q30 8 49 9Q47 25 30 24" fill="#5b946c"/>
+              <path d="M17 32H43L40 47Q29 52 20 47Z" fill="#ce805b"/>
+              <rect x="15" y="30" width="30" height="6" rx="3" fill="#f1ac7f"/>
+            </svg>
+            <svg viewBox="0 0 60 60">
+              <circle cx="28" cy="29" r="17" fill="#d6777b"/>
+              <g fill="none" stroke-linecap="round" stroke-width="2.3">
+                <path d="M12 27Q21 16 34 14M12 33Q23 20 40 18M15 38Q26 25 43 23M23 32Q33 34 40 40M19 36Q30 38 35 44M33 27L44 32" stroke="#ffc4b5"/>
+                <path d="M24 44Q29 48 41 45T54 48" stroke="#d6777b"/>
+              </g>
+            </svg>
+          </div>
+          <p data-i18n="work.caption"></p>
+        </div>`),
     ];
     this.order = [1, 2];
     this.restore.addEventListener('click', () => {
@@ -82,6 +108,40 @@ export class Desktop {
         is_regular_app: true,
         is_cloaked: false,
       }));
+  }
+
+  pointedBox(x: number, y: number): Rect | undefined {
+    const shelf = document.elementFromPoint(x, y)?.closest('.shelf');
+    if (!shelf) return;
+    const rect = shelf.getBoundingClientRect();
+    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+  }
+
+  react(inspection?: [Point, number]): void {
+    if (!inspection) {
+      this.reacting?.style.removeProperty('transform');
+      this.reacting = undefined;
+      return;
+    }
+    const [{ x, y }, phase] = inspection;
+    const shelf = this.windows[1].element.querySelector<HTMLElement>('.shelf')!;
+    const box = shelf.getBoundingClientRect();
+    if (x < box.left || x >= box.right || y < box.top || y >= box.bottom) {
+      this.reacting?.style.removeProperty('transform');
+      this.reacting = undefined;
+      return;
+    }
+    const i = Math.floor((x - box.left) * 3 / box.width);
+    const icon = shelf.querySelectorAll('svg')[i];
+    if (icon !== this.reacting) this.reacting?.style.removeProperty('transform');
+    this.reacting = icon;
+    const lift = Math.sin(Math.PI * Math.min(1, Math.max(0, (phase - 0.25) / 0.55))) ** 2;
+    const tilt = Math.sin((phase - 0.5) * Math.PI * 8) * lift;
+    icon.style.transform = [
+      `translate(${3 * tilt}px, ${-16 * lift}px) rotate(${15 * tilt - 10 * lift}deg)`,
+      `rotate(${12 * tilt}deg) translateY(${-5 * lift}px)`,
+      `translateX(${12 * tilt}px) rotate(${28 * tilt}deg)`,
+    ][i];
   }
 
   activeRect(): Rect | null {

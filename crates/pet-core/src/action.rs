@@ -163,6 +163,8 @@ pub struct OverlayMicroMotion {
     #[serde(skip)]
     pub tracking: crate::TrackingPose,
     #[serde(skip)]
+    pub support_lag: crate::Point,
+    #[serde(skip)]
     pub variation: crate::MotionVariant,
     #[serde(skip)]
     pub from_variation: crate::MotionVariant,

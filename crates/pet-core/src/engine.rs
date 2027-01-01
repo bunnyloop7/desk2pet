@@ -1,3 +1,5 @@
+mod scene;
+
 use std::collections::VecDeque;
 
 use serde::{Deserialize, Serialize};
@@ -257,6 +259,7 @@ pub struct PetInput {
     pub windows: Option<Vec<WindowSnapshot>>,
     pub window_events: Vec<TrackedWindowEvent>,
     pub active_window: Option<Rect>,
+    pub pointed_box: Option<Rect>,
     pub fullscreen: Option<FullscreenSignal>,
     pub displays_changed: Option<Vec<DisplayInfo>>,
     pub resumed_from_sleep: bool,
@@ -399,6 +402,7 @@ pub struct PetEngine {
     perch: Option<Perch>,
     windows: Vec<WindowSnapshot>,
     surfaces: Vec<PerchSurface>,
+    scene: scene::Scene,
     perch_wanted: bool,
     last_autonomous: Option<ActionKind>,
     walks_since_run: u8,
@@ -460,6 +464,7 @@ impl PetEngine {
             perch: None,
             windows: Vec::new(),
             surfaces: Vec::new(),
+            scene: scene::Scene::default(),
             perch_wanted: false,
             last_autonomous: None,
             walks_since_run: 0,
@@ -507,6 +512,8 @@ impl PetEngine {
     pub fn set_click_through(&mut self, enabled: bool) {
         self.click_through = enabled;
         if enabled {
+            self.scene.forget_hover();
+            self.scene.focus = None;
             self.press = None;
             self.external_press = false;
             self.release(true);
@@ -531,6 +538,8 @@ impl PetEngine {
         let display_changed = self.config.pinned_display_id != config.pinned_display_id;
         let geometry_changed =
             interrupted_grab || display_changed || self.config.size_px != config.size_px;
+        self.scene.forget_hover();
+        self.scene.focus = None;
         self.profile = config.species.body_profile(config.size_px);
         self.config = config;
         if !geometry_changed {
@@ -651,6 +660,7 @@ impl PetEngine {
         self.decision = None;
         if !self.started {
             self.started = true;
+            self.scene.last_jump = self.now_ms;
             self.started_ms = self.now_ms;
             self.ends_ms = self.now_ms + 1_000;
             self.cursor = input.cursor;
@@ -682,6 +692,9 @@ impl PetEngine {
                 OverlayMicroMotion::default(),
             );
         }
+        if self.scene.interior && self.guard.is_typing(self.now_ms) && self.motion.is_some() {
+            self.drop_from_window(Vec::new(), ActionKind::Land);
+        }
         if self.hold.is_none() {
             self.advance(input, dt_ms);
         }
@@ -694,6 +707,7 @@ impl PetEngine {
         self.apply_windows(input);
         self.apply_lure(input, dt_ms);
         self.apply_typing(input);
+        self.notice_surroundings(input);
         let overlay = self.apply_micro();
         self.output(input, guard, overlay)
     }
@@ -763,6 +777,9 @@ impl PetEngine {
     }
 
     fn phase(&self) -> f32 {
+        if let Some(t) = self.inspection_phase() {
+            return t;
+        }
         if self.action.is_rest() {
             return self
                 .micro
@@ -828,6 +845,9 @@ impl PetEngine {
         if let Some(to) = step.to {
             self.face(to.x);
         }
+        if self.action == ActionKind::Sit {
+            self.start_inspection();
+        }
         let budgeted = step.action.is_movement() || step.action == ActionKind::Stretch;
         if step.priority == InterruptPriority::Autonomous && budgeted {
             self.spending_since = Some(self.now_ms);
@@ -837,6 +857,7 @@ impl PetEngine {
     fn force(&mut self, steps: Vec<Step>) {
         let mut steps = VecDeque::from(steps);
         if let Some(first) = steps.pop_front() {
+            self.scene.focus = None;
             self.queue = steps;
             self.perch_wanted = false;
             self.begin(first);
@@ -972,6 +993,7 @@ impl PetEngine {
     }
 
     fn attach(&mut self, perch: Perch) {
+        self.scene.interior = false;
         self.requests
             .push(ShellRequest::WatchWindow(perch.window_id));
         self.perch = Some(perch);
@@ -979,6 +1001,7 @@ impl PetEngine {
     }
 
     fn detach(&mut self) {
+        self.scene.interior = false;
         if self.perch.take().is_some() {
             self.requests.push(ShellRequest::UnwatchWindow);
         }
@@ -1088,6 +1111,7 @@ impl PetEngine {
         let hidden = self.fullscreen.is_hidden();
         self.summon_pending |= input.summon;
         if hidden && !self.hidden {
+            self.scene.forget_hover();
             if self.hold.take().is_some() {
                 self.requests.push(ShellRequest::ClearStuckHold);
             }
@@ -1111,6 +1135,7 @@ impl PetEngine {
             self.requests.push(ShellRequest::ClearStuckHold);
         }
         self.press = None;
+        self.scene.forget_hover();
         self.settle_until_ms = Some(self.now_ms + SETTLE_MS);
         self.force(vec![Self::stand(SETTLE_MS)]);
     }
@@ -1137,26 +1162,31 @@ impl PetEngine {
         if let Some(motion) = self.motion {
             let duration = self.ends_ms.saturating_sub(self.started_ms).max(1);
             let t = (self.now_ms.saturating_sub(self.started_ms) as f32 / duration as f32).min(1.0);
-            let t = if matches!(
+            let (t, ramp) = if self.variation == MotionVariant::Spring {
+                let push = self.variation.takeoff(self.config.species);
+                (((t - push) / (1.0 - push)).max(0.0), 0.14)
+            } else if matches!(
                 self.action,
                 ActionKind::Run | ActionKind::Walk | ActionKind::Stalk
             ) {
-                // Ease only the ends; stride phase still comes from distance travelled.
-                let ramp = (100.0 / duration as f32).min(0.18);
-                let edge = t.min(1.0 - t);
-                let travel = if edge < ramp {
-                    edge * edge / (2.0 * ramp)
-                } else {
-                    edge - ramp * 0.5
-                };
-                let travel = travel / (1.0 - ramp);
-                if t < 0.5 {
-                    travel
-                } else {
-                    1.0 - travel
-                }
+                (t, (100.0 / duration as f32).min(0.18))
             } else {
+                (t, 0.0)
+            };
+            // Only ease the ends. A ledge jump starts with planted paws.
+            let edge = t.min(1.0 - t);
+            let travel = if edge < ramp {
+                edge * edge / (2.0 * ramp)
+            } else {
+                edge - ramp * 0.5
+            };
+            let travel = travel / (1.0 - ramp);
+            let t = if ramp == 0.0 {
                 t
+            } else if t < 0.5 {
+                travel
+            } else {
+                1.0 - travel
             };
             let next = motion.at(t);
             let blocked = self.guard.is_typing(self.now_ms)
@@ -1205,6 +1235,8 @@ impl PetEngine {
                 }
             }
             self.begin(step);
+        } else if self.scene.interior {
+            self.drop_from_window(Vec::new(), ActionKind::Land);
         } else if std::mem::take(&mut self.perch_wanted) {
             self.hop();
         } else {
@@ -1370,6 +1402,8 @@ impl PetEngine {
             walk -= shift;
             run += shift;
         }
+        let explore = self.can_explore() && self.last_autonomous != Some(Jump);
+        let jump = (0.2 + 0.4 * stats.playfulness + 2.0 * bias.playful) * drowsy * still;
         let mut weights = vec![
             (Sit, 1.0 + stats.comfort),
             (Loaf, 0.6 + 0.5 * stats.comfort),
@@ -1380,11 +1414,15 @@ impl PetEngine {
             ),
             (Stretch, 0.15 + 3.0 * bias.stretch + after_sleep),
             (LookAt, 0.2 + 0.5 * stats.curiosity),
-            (Walk, walk * drowsy * still),
+            (Walk, if explore { 0.0 } else { walk * drowsy * still }),
             (Run, run * drowsy * still),
             (
                 Jump,
-                (0.2 + 0.4 * stats.playfulness + 2.0 * bias.playful) * drowsy * still,
+                if explore {
+                    jump.max(walk * drowsy * still)
+                } else {
+                    jump
+                },
             ),
         ];
         let ledge = self.perch.is_some() || self.config.activity_range != ActivityRange::Free;
@@ -1415,7 +1453,10 @@ impl PetEngine {
             .map(|s| s.duration_ms + BUDGET_MARGIN_MS)
             .sum();
         let ratio = self.config.autonomous_budget_ratio();
-        (moving == 0 || self.move_budget.allows(self.now_ms, moving, ratio))
+        let spent = self
+            .spending_since
+            .map_or(0, |start| self.now_ms.saturating_sub(start));
+        (moving == 0 || self.move_budget.allows(self.now_ms, moving + spent, ratio))
             && (stretching == 0 || self.micro_budget.allows(self.now_ms, stretching, ratio))
     }
 
@@ -1462,6 +1503,7 @@ impl PetEngine {
         }
         self.decision = Some(kind);
         if kind == ActionKind::Jump {
+            self.scene.last_jump = self.now_ms;
             self.requests.push(ShellRequest::QueryWindowList);
             self.force(vec![Self::stand(500)]);
             self.perch_wanted = true;
@@ -1881,6 +1923,7 @@ impl PetEngine {
             .filter(|s| {
                 matches!(s.kind, SurfaceKind::WindowTop | SurfaceKind::TaskbarOrDock)
                     && (s.window_id != current || current.is_none())
+                    && (s.anchor_coord - self.position.y).abs() > self.config.size_px * 0.20
             })
             .cloned()
             .collect();
@@ -1893,7 +1936,12 @@ impl PetEngine {
         let window = windows
             .iter()
             .find(|w| Some(w.id) == best.surface.window_id);
-        let point = best.surface.nearest_point(self.position);
+        let edge = &best.surface;
+        let inset = (self.config.size_px * 0.32).min((edge.span_end - edge.span_start) * 0.48);
+        let mut point = edge.nearest_point(self.position);
+        point.x = point
+            .x
+            .clamp(edge.span_start + inset, edge.span_end - inset);
         let to = if let Some(window) = window {
             let Some((seat, _)) = self.fit_perch(window.bounds, point.x) else {
                 return;
@@ -1902,20 +1950,17 @@ impl PetEngine {
         } else {
             self.clamp(point)
         };
-        let duration = ((self.position.distance_to(to) / 700.0 * 1000.0) as u64).clamp(350, 1_200);
-        let steps = self.jump_steps(to, duration);
-        if !self.affordable(&steps) {
+        if self.position.distance_to(to) < self.config.size_px * 0.2 {
             return;
         }
-        self.detach();
-        if let Some(window) = window {
-            self.attach(Perch {
-                window_id: window.id,
-                bounds: window.bounds,
-                owner: window.owner_name.clone(),
-            });
-        }
-        self.force(steps);
+        let perch = window.map(|window| Perch {
+            window_id: window.id,
+            bounds: window.bounds,
+            owner: window.owner_name.clone(),
+        });
+        let side = if to.x < self.position.x { -1.0 } else { 1.0 };
+        let focus = Point::new(to.x + side * self.config.size_px * 0.28, to.y + 15.0);
+        self.visit(to, focus, perch, false);
     }
 
     fn fit_perch(&self, bounds: Rect, x: f32) -> Option<(Point, bool)> {
@@ -1990,6 +2035,11 @@ impl PetEngine {
                     self.drop_from_window(Vec::new(), ActionKind::Splat);
                     return;
                 }
+                self.balance(dx, dy);
+                if let Some(point) = &mut self.scene.focus {
+                    point.x += dx;
+                    point.y += dy;
+                }
                 perch.bounds.x += dx;
                 perch.bounds.y += dy;
                 let target = self.motion.map_or(self.position, |motion| motion.to);
@@ -2009,6 +2059,10 @@ impl PetEngine {
                 }
             }
             TrackedWindowEvent::Resized(bounds) => {
+                if self.scene.interior {
+                    self.drop_from_window(Vec::new(), ActionKind::Land);
+                    return;
+                }
                 let Some((seat, loaf)) = self.fit_perch(bounds, self.position.x) else {
                     self.position = self.clamp(self.position);
                     self.drop_from_window(Vec::new(), ActionKind::Land);
@@ -2253,6 +2307,23 @@ impl PetEngine {
             self.stop_micro();
             return OverlayMicroMotion::default();
         }
+        if self.inspection_phase().is_some() {
+            self.variation = if self
+                .scene
+                .focus
+                .is_some_and(|point| point.y < self.center().y)
+            {
+                MotionVariant::GlanceUp
+            } else if self.scene.reach {
+                MotionVariant::ReachOver
+            } else {
+                MotionVariant::Inspect
+            };
+            return OverlayMicroMotion {
+                active: self.inspection_resume().is_none(),
+                ..Default::default()
+            };
+        }
         let power = if self.config.on_battery { 2.0 } else { 1.0 };
         let window = MicroWindow {
             now_ms: self.now_ms,
@@ -2317,6 +2388,8 @@ impl PetEngine {
             micro,
             Some(self.ends_ms),
             self.guard.next_deadline_ms(self.now_ms),
+            self.scene.deadline(),
+            self.inspection_resume(),
         ]
         .into_iter()
         .flatten()
@@ -2331,8 +2404,13 @@ impl PetEngine {
             return false;
         }
         let center = self.center();
-        let dx = self.cursor.x - center.x;
-        let dy = self.cursor.y - center.y;
+        let interest = self
+            .scene
+            .focus
+            .filter(|_| self.action != ActionKind::Sit || self.inspection_phase().is_some());
+        let focus = interest.unwrap_or(self.cursor);
+        let dx = focus.x - center.x;
+        let dy = focus.y - center.y;
         let distance = dx.hypot(dy);
         let watching = self.lure.band() >= InterestBand::Glance
             || (self.priority == InterruptPriority::Lure
@@ -2340,7 +2418,7 @@ impl PetEngine {
             || (self.priority == InterruptPriority::Summon && self.action == ActionKind::Run);
         let attention = if self.hold.is_some() || self.asleep() || self.click_through {
             0.0
-        } else if watching {
+        } else if watching || interest.is_some() {
             1.0
         } else if self.action.is_rest() && !self.guard.is_working(self.now_ms) {
             // A nearby pointer draws a glance without adding chase interest.
@@ -2381,7 +2459,8 @@ impl PetEngine {
                 duration_ms: BLEND_MS,
             })
         });
-        let moving = self.track_pose(&mut overlay);
+        overlay.support_lag = self.balance(0.0, 0.0);
+        let moving = self.track_pose(&mut overlay) || overlay.support_lag != Point::default();
         let next_wake_ms = self.next_wake(blend.is_some() || moving, &overlay);
         self.shown = KeyPose {
             action: self.action,

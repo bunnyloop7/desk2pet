@@ -77,6 +77,7 @@ struct Input {
     windows: Option<Vec<WindowSnapshot>>,
     window_events: Vec<TrackedWindowEvent>,
     active_window: Option<Rect>,
+    pointed_box: Option<Rect>,
     fullscreen: Option<Fullscreen>,
     displays_changed: Option<Vec<DisplayInfo>>,
     resumed_from_sleep: bool,
@@ -99,6 +100,7 @@ impl Default for Input {
             windows: None,
             window_events: Vec::new(),
             active_window: None,
+            pointed_box: None,
             fullscreen: None,
             displays_changed: None,
             resumed_from_sleep: false,
@@ -123,6 +125,7 @@ impl From<Input> for PetInput {
             windows: input.windows,
             window_events: input.window_events,
             active_window: input.active_window,
+            pointed_box: input.pointed_box,
             fullscreen: input.fullscreen.map(FullscreenSignal::from),
             displays_changed: input.displays_changed,
             resumed_from_sleep: input.resumed_from_sleep,
@@ -144,6 +147,8 @@ struct Rendered<'a> {
 struct Debug<'a> {
     grab_zone: Option<GrabZone>,
     surfaces: &'a [PerchSurface],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inspection: Option<(Point, f32)>,
 }
 
 #[derive(Serialize)]
@@ -193,6 +198,7 @@ fn render(handle: &mut D2pHandle, json: &[u8]) -> Result<Vec<u8>, String> {
     let debug = Debug {
         grab_zone: handle.engine.held_zone(),
         surfaces: handle.engine.surfaces(),
+        inspection: handle.engine.inspection(),
     };
     serde_json::to_vec(&Rendered { step, frame, debug }).map_err(|e| e.to_string())
 }

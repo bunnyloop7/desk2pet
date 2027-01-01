@@ -1402,3 +1402,30 @@ fn missing_or_unknown_look_keeps_other_settings() {
         }
     }
 }
+
+#[test]
+fn shift_points_out_a_temporary_seat_in_a_window_on_both_hosts() {
+    for platform in [MAC, WINDOWS] {
+        let dir = TempDir::new("pointed-seat");
+        let mut backend = mock(platform);
+        let bounds = Rect::new(150., 250., 690., 490.);
+        backend.windows = vec![window(73, "Sketch", bounds)];
+        backend.cursor.pos = Point::new(490., 520.);
+        backend.cursor.shift_down = true;
+        let mut rig = Rig::start(&dir, backend);
+        rig.send(PlatformEvent::ActiveWindow(Some(bounds)));
+        rig.run(880);
+        assert_eq!(rig.host.backend().watched, Some(73));
+        rig.host.backend_mut().cursor.shift_down = false;
+        rig.run(1_200);
+        assert_eq!(output(&rig).position.y, 520.);
+        assert_eq!(output(&rig).action, ActionKind::Sit);
+        rig.host.backend_mut().windows[0].bounds.y += 30.;
+        rig.tick(520);
+        assert_eq!(output(&rig).position.y, 550.);
+        rig.send(PlatformEvent::Pointer(InputEvent::KeyActivity));
+        rig.run(1_800);
+        assert_eq!(rig.host.backend().watched, None);
+        assert_ne!(output(&rig).position.y, 550.);
+    }
+}

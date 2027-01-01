@@ -105,8 +105,12 @@ textarea {
   color: inherit;
   user-select: text;
 }
-.sketch { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 12px; color: var(--muted); text-align: center; }
-.sketch svg { width: 60%; min-height: 0; flex: 1; fill: none; stroke: var(--accent); stroke-width: 1.2; stroke-linecap: round; opacity: 0.6; }
+.sketch { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding: 10px 12px 16px; color: var(--muted); text-align: center; }
+.sketch p { margin: 10px 0 0; font-size: 12px; line-height: 1.45; }
+.shelf { display: flex; align-items: center; justify-content: space-around; width: min(100%, 272px); min-height: 0; padding: 4px 10px; background: #f6f1e8; border: 1px solid #dfd5c5; border-radius: 14px; box-shadow: 0 3px 0 #eee5d7; }
+.shelf svg { width: 26%; max-height: 58px; border-radius: 12px; transition: background 150ms; }
+.shelf svg:nth-child(2) { transform-origin: bottom center; }
+.shelf svg:hover { background: #fffdf9; }
 .resize { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; touch-action: none; }
 .resize::after { content: ""; position: absolute; right: 4px; bottom: 4px; width: 7px; height: 7px; border-right: 1px solid var(--muted); border-bottom: 1px solid var(--muted); }
 
