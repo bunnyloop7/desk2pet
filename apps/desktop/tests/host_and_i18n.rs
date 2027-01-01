@@ -1429,3 +1429,52 @@ fn shift_points_out_a_temporary_seat_in_a_window_on_both_hosts() {
         assert_ne!(output(&rig).position.y, 550.);
     }
 }
+
+#[test]
+fn sampled_clicks_yield_space_without_capturing_an_external_drag() {
+    for platform in [MAC, WINDOWS] {
+        let dir = TempDir::new("sampled-clicks");
+        let mut rig = Rig::start(&dir, mock(platform));
+        rig.tick(16);
+        let before = output(&rig).position;
+        let size = rig.host.engine_config().size_px;
+        rig.host.backend_mut().cursor.pos = Point::new(before.x, before.y - size / 2.);
+        rig.tick(16);
+        rig.host.backend_mut().cursor.primary_down = true;
+        rig.run(480);
+        assert!(!output(&rig).input_window_enabled);
+        assert_eq!(output(&rig).position, before);
+        rig.host.backend_mut().cursor.primary_down = false;
+        rig.tick(32);
+        rig.host.backend_mut().cursor.primary_down = true;
+        rig.tick(64);
+        rig.host.backend_mut().cursor.primary_down = false;
+        rig.run(704);
+        assert!((output(&rig).position.x - before.x).abs() >= size);
+        assert!(output(&rig).hold.is_none());
+    }
+}
+
+#[test]
+fn an_external_drag_crossing_the_pet_never_counts_as_a_second_click() {
+    for platform in [MAC, WINDOWS] {
+        let dir = TempDir::new("external-drag");
+        let mut rig = Rig::start(&dir, mock(platform));
+        rig.tick(16);
+        let at = output(&rig).position;
+        let middle = Point::new(at.x, at.y - rig.host.engine_config().size_px / 2.);
+        rig.host.backend_mut().cursor.primary_down = true;
+        rig.tick(16);
+        rig.host.backend_mut().cursor.pos = middle;
+        rig.host.backend_mut().cursor.shift_down = true;
+        rig.run(480);
+        assert!(!output(&rig).input_window_enabled);
+        rig.host.backend_mut().cursor.shift_down = false;
+        rig.host.backend_mut().cursor.primary_down = false;
+        rig.tick(16);
+        rig.host.backend_mut().cursor.primary_down = true;
+        rig.tick(16);
+        assert_ne!(output(&rig).action, ActionKind::Walk);
+        assert!(output(&rig).hold.is_none());
+    }
+}

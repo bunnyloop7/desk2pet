@@ -66,6 +66,11 @@ fn within(since: Option<u64>, now_ms: u64, window_ms: u64) -> bool {
 }
 
 impl InteractionGuard {
+    pub(crate) fn cancel_pointer(&mut self) {
+        self.hover_since_ms = None;
+        self.passthrough.clear();
+    }
+
     pub fn note_click(&mut self, now_ms: u64) {
         self.last_input_ms = Some(now_ms);
     }

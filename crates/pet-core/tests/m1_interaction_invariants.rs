@@ -271,3 +271,23 @@ fn walking_running_climbing_keep_feet_planted() {
     println!("foot slide: worst {worst:.4}px over {cases} cases");
     assert_eq!(cases, 81);
 }
+
+#[test]
+fn hidden_time_never_completes_hover_or_pairs_pass_through_clicks() {
+    let mut sim = hovering();
+    sim.tick(320);
+    sim.input.hide = true;
+    sim.tick(16);
+    sim.input.summon = true;
+    assert!(!sim.tick(800).input_window_enabled);
+
+    let mut sim = hovering();
+    sim.input.events.push(InputEvent::KeyActivity);
+    click(&mut sim, 16);
+    sim.input.fullscreen = Some(FullscreenSignal::Native(true));
+    sim.tick(16);
+    sim.input.fullscreen = Some(FullscreenSignal::Native(false));
+    sim.tick(16);
+    click(&mut sim, 100);
+    assert_ne!(sim.out.action, ActionKind::Walk);
+}

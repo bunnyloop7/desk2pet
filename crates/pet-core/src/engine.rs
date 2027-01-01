@@ -387,7 +387,7 @@ pub struct PetEngine {
     stride_phase: f32,
     hold: Option<HoldSession>,
     press: Option<Press>,
-    external_press: bool,
+    button_down: bool,
     click_through: bool,
     guard: InteractionGuard,
     fullscreen: FullscreenGuard,
@@ -449,7 +449,7 @@ impl PetEngine {
             stride_phase: 0.0,
             hold: None,
             press: None,
-            external_press: false,
+            button_down: false,
             click_through: false,
             guard: InteractionGuard::default(),
             fullscreen: FullscreenGuard::new(),
@@ -515,13 +515,8 @@ impl PetEngine {
             self.scene.forget_hover();
             self.scene.focus = None;
             self.press = None;
-            self.external_press = false;
             self.release(true);
-            self.guard.evaluate(GuardFrame {
-                now_ms: self.now_ms,
-                hidden: true,
-                ..Default::default()
-            });
+            self.guard.cancel_pointer();
         }
     }
 
@@ -650,6 +645,8 @@ impl PetEngine {
     }
 
     pub fn step(&mut self, input: &PetInput) -> StepOutput {
+        let just_pressed = self.started && input.primary_down && !self.button_down;
+        self.button_down = input.primary_down;
         let dt_ms = if self.started {
             input.now_ms.saturating_sub(self.now_ms)
         } else {
@@ -674,8 +671,11 @@ impl PetEngine {
                 self.guard.note_key(self.now_ms);
             }
         }
-        if self.hidden {
+        if self.hidden || input.resumed_from_sleep || topology_changed || input.input_lost {
+            self.guard.cancel_pointer();
             self.press = None;
+        }
+        if self.hidden {
             return self.output(
                 input,
                 GuardDecision::default(),
@@ -698,7 +698,7 @@ impl PetEngine {
         if self.hold.is_none() {
             self.advance(input, dt_ms);
         }
-        let guard = self.apply_pointer(input, topology_changed);
+        let guard = self.apply_pointer(input, topology_changed, just_pressed);
         self.apply_hold(input);
         self.apply_commands(input);
         if std::mem::take(&mut self.summon_pending) {
@@ -1512,15 +1512,25 @@ impl PetEngine {
         }
     }
 
-    fn apply_pointer(&mut self, input: &PetInput, topology_changed: bool) -> GuardDecision {
+    fn apply_pointer(
+        &mut self,
+        input: &PetInput,
+        topology_changed: bool,
+        just_pressed: bool,
+    ) -> GuardDecision {
         if self.click_through {
             return GuardDecision::default();
         }
         let bounds = self.bounds();
         let over = bounds.contains(input.cursor);
+        let sampled = input.primary_down
+            && self.press.is_none()
+            && self.hold.is_none()
+            && !input.events.contains(&InputEvent::PrimaryDown);
+        let mut passed = sampled && just_pressed && !topology_changed && !input.input_lost;
         let frame = GuardFrame {
             now_ms: self.now_ms,
-            over_pet: over,
+            over_pet: over && !sampled,
             modifier_down: input.shift_down,
             modifier_override_enabled: self.config.modifier_override_enabled,
             touching_pet: self.press.is_some() || self.hold.is_some(),
@@ -1548,28 +1558,26 @@ impl PetEngine {
                 continue;
             }
             self.guard.note_click(self.now_ms);
-            self.external_press |= primary;
-            if primary && over {
-                let area = self.area_at(self.position);
-                if let Some(to) = self.guard.passthrough_click(
-                    self.now_ms,
-                    input.cursor,
-                    self.position,
-                    self.config.size_px,
-                    area,
-                ) {
+            passed |= primary;
+        }
+        if sampled {
+            self.guard.note_click(self.now_ms);
+        }
+        if passed && over {
+            let area = self.area_at(self.position);
+            if let Some(to) = self.guard.passthrough_click(
+                self.now_ms,
+                input.cursor,
+                self.position,
+                self.config.size_px,
+                area,
+            ) {
+                let away = self.hurry(ActionKind::Walk, InterruptPriority::Summon, to, 300, 600);
+                let rest = Step::still(ActionKind::Sit, InterruptPriority::Autonomous, 5_000);
+                if self.run(vec![away, rest]) {
                     self.detach();
-                    let away =
-                        self.hurry(ActionKind::Walk, InterruptPriority::Summon, to, 300, 600);
-                    let rest = Step::still(ActionKind::Sit, InterruptPriority::Autonomous, 5_000);
-                    self.run(vec![away, rest]);
                 }
             }
-        }
-        if !input.primary_down {
-            self.external_press = false;
-        } else if self.external_press {
-            self.guard.note_click(self.now_ms);
         }
         self.apply_press(input);
         if over && !input.primary_down && decision.input_window_enabled && self.hold.is_none() {
