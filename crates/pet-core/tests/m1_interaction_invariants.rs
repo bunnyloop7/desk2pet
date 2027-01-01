@@ -372,3 +372,78 @@ fn petting_ignores_jitter_and_stops_on_interrupts() {
         assert!(!sim.tick(32).overlay.active);
     }
 }
+
+#[test]
+fn two_nearby_taps_answer_with_a_paw_without_delaying_the_first_look() {
+    for species in [PetSpecies::Cat, PetSpecies::Dog, PetSpecies::Rabbit] {
+        let mut sim = Sim::new(
+            35,
+            PetConfig {
+                species,
+                ..Default::default()
+            },
+        );
+        sim.engine.play(ActionKind::Sit);
+        sim.input.shift_down = true;
+        let at = sim.out.position;
+        assert!(click(&mut sim, 16));
+        assert_eq!(sim.out.action, ActionKind::LookAt);
+        assert!(click(&mut sim, 200));
+        assert_eq!(sim.out.action, ActionKind::PawTap);
+        sim.run(400);
+        assert_eq!(sim.out.action, ActionKind::PawTap);
+        assert_eq!(sim.out.position, at);
+        assert!(sim.out.hold.is_none());
+        sim.grab(GrabZone::Belly);
+        assert!(sim.out.hold.is_some());
+    }
+}
+
+#[test]
+fn taps_do_not_pair_across_distance_time_or_interrupted_input() {
+    for gap in 0..8 {
+        let mut sim = hovering();
+        sim.input.shift_down = true;
+        click(&mut sim, 16);
+        match gap {
+            0 => {
+                sim.tick(500);
+            }
+            1 => {
+                sim.input.input_lost = true;
+                sim.tick(16);
+            }
+            2 => {
+                sim.input.events.push(InputEvent::KeyActivity);
+                sim.tick(16);
+            }
+            3 => {
+                sim.engine.set_click_through(true);
+                sim.engine.set_click_through(false);
+            }
+            4 => {
+                sim.input.events.push(InputEvent::SecondaryDown);
+                sim.tick(16);
+            }
+            5 => {
+                sim.input.cursor.x += 40.;
+            }
+            6 => {
+                sim.engine.set_config(PetConfig {
+                    reduced_motion: true,
+                    ..Default::default()
+                });
+            }
+            _ => {}
+        }
+        sim.input.primary_down = true;
+        sim.input.events.push(InputEvent::PrimaryDown);
+        sim.tick(16);
+        sim.input.primary_down = false;
+        if gap != 7 {
+            sim.input.events.push(InputEvent::PrimaryUp);
+        }
+        sim.tick(16);
+        assert_ne!(sim.out.action, ActionKind::PawTap, "case {gap}");
+    }
+}

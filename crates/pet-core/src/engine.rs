@@ -48,6 +48,8 @@ const FOLLOW_FAR_PX: f32 = 90.0;
 const CATCH_STILL_MS: u64 = 250;
 const ABANDON_PX: f32 = 900.0;
 const ABANDON_SPEED: f32 = 1500.0;
+const TAP_WINDOW_MS: u64 = 400;
+const TAP_DISTANCE_PX: f32 = 12.0;
 const SPEED_WINDOW_MS: u64 = 250;
 const SHAKE_SPEED: f32 = 900.0;
 const SHAKE_WINDOW_MS: u64 = 1000;
@@ -349,6 +351,7 @@ struct HoldSession {
 
 #[derive(Clone, Copy, Debug)]
 struct Press {
+    at: u64,
     origin: Point,
     zone: GrabZone,
 }
@@ -1547,9 +1550,13 @@ impl PetEngine {
             if !(primary || *event == InputEvent::SecondaryDown) || self.hold.is_some() {
                 continue;
             }
+            if !primary {
+                self.guard.last_tap = None;
+            }
             if decision.input_window_enabled && over {
                 if primary {
                     self.press = Some(Press {
+                        at: self.now_ms,
                         origin: input.cursor,
                         zone: hit_test_grab_zone(
                             Point::new(input.cursor.x - bounds.x, input.cursor.y - bounds.y),
@@ -1599,15 +1606,35 @@ impl PetEngine {
         match classify_gesture(true, released, moved) {
             Gesture::Lift if !input.input_lost => {
                 self.press = None;
+                self.guard.last_tap = None;
                 self.lift(press.zone);
             }
             Gesture::Poke => {
                 self.press = None;
-                self.run(vec![Step::still(
+                let previous = self.guard.last_tap.take();
+                let quick = self.now_ms - press.at <= TAP_WINDOW_MS
+                    && input.events.contains(&InputEvent::PrimaryUp)
+                    && !self.config.reduced_motion;
+                let paired = quick
+                    && self.action == ActionKind::LookAt
+                    && previous.is_some_and(|(at, point)| {
+                        self.now_ms - at <= TAP_WINDOW_MS
+                            && press.origin.distance_to(point) <= TAP_DISTANCE_PX
+                    });
+                if paired {
+                    self.run(vec![Step::still(
+                        ActionKind::PawTap,
+                        InterruptPriority::Summon,
+                        700,
+                    )]);
+                } else if self.run(vec![Step::still(
                     ActionKind::LookAt,
                     InterruptPriority::Lure,
                     800,
-                )]);
+                )]) && quick
+                {
+                    self.guard.last_tap = Some((self.now_ms, press.origin));
+                }
             }
             Gesture::Pending => {}
             Gesture::Lift | Gesture::Pet => self.press = None,

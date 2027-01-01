@@ -60,6 +60,7 @@ pub struct InteractionGuard {
     hover_since_ms: Option<u64>,
     passthrough: VecDeque<u64>,
     pub(crate) petting: Petting,
+    pub(crate) last_tap: Option<(u64, Point)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -136,15 +137,18 @@ fn within(since: Option<u64>, now_ms: u64, window_ms: u64) -> bool {
 impl InteractionGuard {
     pub(crate) fn cancel_pointer(&mut self) {
         self.hover_since_ms = None;
+        self.last_tap = None;
         self.passthrough.clear();
         self.petting = Petting::default();
     }
 
     pub fn note_click(&mut self, now_ms: u64) {
+        self.last_tap = None;
         self.last_input_ms = Some(now_ms);
     }
 
     pub fn note_key(&mut self, now_ms: u64) {
+        self.last_tap = None;
         self.last_input_ms = Some(now_ms);
         self.last_key_ms = Some(now_ms);
     }

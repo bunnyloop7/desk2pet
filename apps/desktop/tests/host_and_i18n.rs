@@ -1478,3 +1478,23 @@ fn an_external_drag_crossing_the_pet_never_counts_as_a_second_click() {
         assert!(output(&rig).hold.is_none());
     }
 }
+
+#[test]
+fn queued_native_taps_play_a_single_paw_response() {
+    for platform in [MAC, WINDOWS] {
+        let dir = TempDir::new("double-tap");
+        let mut rig = Rig::start(&dir, mock(platform));
+        let at = settle(&mut rig);
+        rig.host.backend_mut().events = vec![
+            PlatformEvent::PointerDown(at),
+            PlatformEvent::PointerUp(at),
+            PlatformEvent::PointerDown(at),
+            PlatformEvent::PointerUp(at),
+        ];
+        for _ in 0..4 {
+            rig.tick(16);
+        }
+        assert_eq!(output(&rig).action, ActionKind::PawTap);
+        assert!(output(&rig).hold.is_none());
+    }
+}
