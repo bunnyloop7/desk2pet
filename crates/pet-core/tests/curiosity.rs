@@ -264,3 +264,75 @@ fn moving_along_the_same_shelf_keeps_one_watch_and_uses_the_feet() {
     assert!(!sim.out.requests.contains(&ShellRequest::UnwatchWindow));
     assert_eq!(sim.tick(300).position.y, PANEL.top());
 }
+
+#[test]
+fn edge_invites_follow_the_window_then_let_go() {
+    for (cursor, variant, facing) in [
+        (
+            Point::new(491., 725.),
+            MotionVariant::Traverse,
+            Facing::Right,
+        ),
+        (
+            Point::new(800., 725.),
+            MotionVariant::Traverse,
+            Facing::Left,
+        ),
+        (Point::new(305., 525.), MotionVariant::Push, Facing::Right),
+        (Point::new(935., 525.), MotionVariant::Push, Facing::Left),
+    ] {
+        let mut s = interested();
+        s.input.pointed_box = None;
+        s.input.cursor = cursor;
+        s.input.shift_down = true;
+        invite(&mut s);
+        s.run(1056);
+        let before = s.out.position;
+        assert_eq!(s.out.overlay.variation, variant);
+        assert_eq!(s.out.facing, facing);
+        assert!(s.out.overlay.active);
+        s.run(512);
+        assert_eq!(before != s.out.position, variant == MotionVariant::Traverse);
+        s.input.window_events.push(TrackedWindowEvent::Moved {
+            dx: 17.,
+            dy: 11.,
+            speed_px_s: 100.,
+        });
+        s.tick(16);
+        assert!((s.out.position.y - before.y - 11.).abs() < 0.1);
+        if variant == MotionVariant::Push {
+            assert_eq!(s.out.position.x, before.x + 17.);
+        }
+        s.run(4200);
+        assert_eq!(s.out.position.y, 950.);
+    }
+}
+
+#[test]
+fn edge_invites_require_clearance_and_abort_on_resize_or_typing() {
+    for mode in 0..3 {
+        let mut s = interested();
+        s.input.pointed_box = None;
+        s.input.cursor = Point::new(500., 725.);
+        s.input.shift_down = true;
+        if mode == 0 {
+            s.input.active_window = Some(Rect::new(300., 270., 640., 640.));
+            s.input.cursor.y = 905.;
+            s.tick(1);
+            s.tick(620);
+            s.input.windows = Some(vec![window(9, 0, s.input.active_window.unwrap())]);
+            assert!(!s.tick(16).requests.contains(&ShellRequest::WatchWindow(9)));
+            continue;
+        }
+        invite(&mut s);
+        s.run(1056);
+        if mode == 1 {
+            s.input
+                .window_events
+                .push(TrackedWindowEvent::Resized(WINDOW));
+        } else {
+            s.input.events.push(InputEvent::KeyActivity);
+        }
+        assert!(s.tick(16).requests.contains(&ShellRequest::UnwatchWindow));
+    }
+}

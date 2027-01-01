@@ -23,11 +23,17 @@ pub(super) struct Scene {
     last_focus: Option<Point>,
     pub(super) last_jump: u64,
     pub(super) interior: bool,
+    pub(super) contact: Option<SurfaceKind>,
     pub(super) focus: Option<Point>,
     pub(super) reach: bool,
 }
 
 impl Scene {
+    pub(super) fn remember(&mut self, now: u64, focus: Point) {
+        self.cooldown = now + 18_000;
+        self.last_focus = Some(focus);
+        self.last_jump = now;
+    }
     pub(super) fn support_lag(&mut self, now: u64, shift: Point) -> Point {
         let (at, previous) = self.sway.unwrap_or_default();
         let retain = (-(now.saturating_sub(at) as f32) / 65.0).exp2();
@@ -99,7 +105,8 @@ impl PetEngine {
     }
 
     fn cue(&self, input: &PetInput) -> Option<Cue> {
-        if self.click_through
+        if self.scene.contact.is_some()
+            || self.click_through
             || self.config.reduced_motion
             || self.hold.is_some()
             || self.press.is_some()
@@ -284,6 +291,21 @@ impl PetEngine {
             return;
         }
         let bounds = window.bounds;
+        if cue == Cue::Pointed {
+            let kind = if bounds.bottom() - focus.y <= 16.0 {
+                Some(SurfaceKind::WindowBottom)
+            } else if focus.x - bounds.left() <= 16.0 {
+                Some(SurfaceKind::WindowLeft)
+            } else if bounds.right() - focus.x <= 16.0 {
+                Some(SurfaceKind::WindowRight)
+            } else {
+                None
+            };
+            if let Some(kind) = kind {
+                self.visit_edge(window.id, kind, focus);
+                return;
+            }
+        }
         let panel = match cue {
             Cue::Box(panel)
                 if panel.left() >= bounds.left()
@@ -378,9 +400,7 @@ impl PetEngine {
         if self.action == ActionKind::Jump && !self.config.reduced_motion {
             self.variation = MotionVariant::Spring;
         }
-        self.scene.cooldown = self.now_ms + 18_000;
-        self.scene.last_focus = Some(focus);
-        self.scene.last_jump = self.now_ms;
+        self.scene.remember(self.now_ms, focus);
         if !self.config.reduced_motion
             && !self.click_through
             && self.micro_budget.allows(

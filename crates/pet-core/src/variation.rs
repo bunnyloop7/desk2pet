@@ -31,6 +31,8 @@ pub enum MotionVariant {
     ReachOver,
     Spring,
     GlanceUp,
+    Traverse,
+    Push,
 }
 
 impl MotionVariant {

@@ -287,6 +287,25 @@ impl Posing<'_> {
                 r.head(0.5 + sway * 0.4, 0.403, 0.0);
                 r.front_near(0.62 + sway * 0.4, 0.48, 0.76, 0.12);
                 r.front_far(0.38 + sway * 0.4, 0.48, 0.24, 0.12);
+                if variation == MotionVariant::Traverse {
+                    // Six alternating grips. The supporting paw stays fixed in screen space.
+                    let grip = |t: f32| {
+                        let t = t.fract();
+                        let slide = 0.1 - 0.4 * t.min(1.0 - t);
+                        let lift = if t > 0.5 {
+                            -(t * TAU).sin() * 0.075
+                        } else {
+                            0.0
+                        };
+                        (slide, lift)
+                    };
+                    let (dx, dy) = grip(phase * 3.0);
+                    let (fx, fy) = grip(phase * 3.0 + 0.5);
+                    r.front_near(0.62, 0.48, 0.73 + dx, 0.12 + dy);
+                    r.front_far(0.38, 0.48, 0.27 + fx, 0.12 + fy);
+                    r.head_rot = (phase * TAU * 3.0).sin() * 0.08;
+                    r.torso_y += 0.023 * (phase * TAU * 6.0).sin();
+                }
                 r.back_near(0.57 + sway, 0.80, 0.60 + sway * 2.0, 0.921);
                 r.back_far(0.43 + sway, 0.80, 0.40 + sway * 2.0, 0.921);
                 r.tail(0.40 + sway, 0.78, 2.7, 2.3, 2.9 - sway * 4.0);

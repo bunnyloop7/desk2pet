@@ -13,6 +13,20 @@ impl Posing<'_> {
         let reach = |v: &mut f32, target: f32| *v += (target - *v) * hold;
         let nod = pulse(phase, 0.16, 0.33, 0.54) + pulse(phase, 0.50, 0.67, 0.86);
         match variation {
+            Push => {
+                let effort = pulse(phase, 0.10, 0.34, 0.49) + pulse(phase, 0.48, 0.76, 0.95);
+                let lean = 0.066 * effort;
+                r.torso(0.436 + lean, 0.683 + lean * 0.5, 0.68 + lean, 1.02, 1.13);
+                r.head(0.536 + lean, 0.417 + lean, 0.12 + lean * 2.0);
+                r.back_near(0.38 + lean, 0.76, 0.246, GROUND);
+                r.back_far(0.44 + lean, 0.77, 0.468, GROUND);
+                r.front_near(0.565 + lean, 0.65, 0.894, 0.664);
+                r.front_far(0.60 + lean, 0.61, 0.894, 0.536);
+                r.tail(0.309 + lean, 0.723, 3.4, 3.9, 4.6 + effort * 0.5);
+                r.ear_left -= effort * 0.4;
+                r.ear_right += effort * 0.4;
+                r.gape = effort * 0.52;
+            }
             GlanceUp => {
                 let turn = pulse(phase, 0.10, 0.39, 0.87);
                 r.head_y -= 0.032 * turn;

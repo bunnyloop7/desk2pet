@@ -1,3 +1,4 @@
+mod contact;
 mod scene;
 
 use std::collections::VecDeque;
@@ -515,6 +516,9 @@ impl PetEngine {
     pub fn set_click_through(&mut self, enabled: bool) {
         self.click_through = enabled;
         if enabled {
+            if self.scene.contact.is_some() {
+                self.drop_from_window(Vec::new(), ActionKind::Land);
+            }
             self.scene.forget_hover();
             self.scene.focus = None;
             self.press = None;
@@ -540,6 +544,11 @@ impl PetEngine {
         self.scene.focus = None;
         if geometry_changed || self.config.species != config.species {
             self.guard.cancel_pointer();
+        }
+        if self.scene.contact.is_some()
+            && (geometry_changed || config.reduced_motion || config.species != self.config.species)
+        {
+            self.drop_from_window(Vec::new(), ActionKind::Land);
         }
         self.profile = config.species.body_profile(config.size_px);
         self.config = config;
@@ -700,7 +709,9 @@ impl PetEngine {
                 OverlayMicroMotion::default(),
             );
         }
-        if self.scene.interior && self.guard.is_typing(self.now_ms) && self.motion.is_some() {
+        if (self.scene.contact.is_some() || self.scene.interior && self.motion.is_some())
+            && self.guard.is_typing(self.now_ms)
+        {
             self.drop_from_window(Vec::new(), ActionKind::Land);
         }
         if self.hold.is_none() {
@@ -789,7 +800,7 @@ impl PetEngine {
         if let Some(t) = self.inspection_phase() {
             return t;
         }
-        if self.action.is_rest() {
+        if self.action.is_rest() && self.scene.contact.is_none() {
             return self
                 .micro
                 .phase(self.now_ms, self.variation != MotionVariant::Regular);
@@ -866,6 +877,9 @@ impl PetEngine {
     fn force(&mut self, steps: Vec<Step>) {
         let mut steps = VecDeque::from(steps);
         if let Some(first) = steps.pop_front() {
+            if self.scene.contact.is_some() {
+                self.detach();
+            }
             self.scene.focus = None;
             self.queue = steps;
             self.perch_wanted = false;
@@ -1010,6 +1024,7 @@ impl PetEngine {
     }
 
     fn detach(&mut self) {
+        self.scene.contact = None;
         self.scene.interior = false;
         if self.perch.take().is_some() {
             self.requests.push(ShellRequest::UnwatchWindow);
@@ -1230,7 +1245,7 @@ impl PetEngine {
         self.stats.after(self.action);
         self.motion = None;
         self.following = false;
-        if let Some(perch) = &self.perch {
+        if let Some(perch) = self.perch.as_ref().filter(|_| self.scene.contact.is_none()) {
             if let Some((seat, true)) = self.fit_perch(perch.bounds, self.position.x) {
                 self.position = seat;
                 self.rest_on_edge(true);
@@ -1244,7 +1259,7 @@ impl PetEngine {
                 }
             }
             self.begin(step);
-        } else if self.scene.interior {
+        } else if self.scene.interior || self.scene.contact.is_some() {
             self.drop_from_window(Vec::new(), ActionKind::Land);
         } else if std::mem::take(&mut self.perch_wanted) {
             self.hop();
@@ -2077,6 +2092,11 @@ impl PetEngine {
                 }
                 perch.bounds.x += dx;
                 perch.bounds.y += dy;
+                if self.scene.contact.is_some() {
+                    self.perch = Some(perch);
+                    self.move_contact(dx, dy);
+                    return;
+                }
                 let target = self.motion.map_or(self.position, |motion| motion.to);
                 let Some((seat, loaf)) = self.fit_perch(perch.bounds, target.x + dx) else {
                     self.position = self.clamp(self.position);
@@ -2094,7 +2114,7 @@ impl PetEngine {
                 }
             }
             TrackedWindowEvent::Resized(bounds) => {
-                if self.scene.interior {
+                if self.scene.interior || self.scene.contact.is_some() {
                     self.drop_from_window(Vec::new(), ActionKind::Land);
                     return;
                 }
@@ -2390,6 +2410,26 @@ impl PetEngine {
     }
 
     fn apply_micro(&mut self) -> OverlayMicroMotion {
+        if let Some(kind) = self
+            .scene
+            .contact
+            .filter(|_| self.action != ActionKind::Jump)
+        {
+            self.variation = if kind == SurfaceKind::WindowBottom {
+                MotionVariant::Traverse
+            } else {
+                self.facing = if kind == SurfaceKind::WindowLeft {
+                    Facing::Right
+                } else {
+                    Facing::Left
+                };
+                MotionVariant::Push
+            };
+            return OverlayMicroMotion {
+                active: true,
+                ..Default::default()
+            };
+        }
         if !self.action.is_rest() || self.motion.is_some() || self.hold.is_some() {
             self.stop_micro();
             return OverlayMicroMotion::default();
