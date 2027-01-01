@@ -20,6 +20,10 @@ pub(super) struct Turn {
     pub formation: Option<(Together, Point, Point)>,
 }
 
+fn row_gap(size: f32, room: f32, count: usize, sleeping: bool) -> f32 {
+    (size * if sleeping { 0.60 } else { 0.90 }).min(room / (count - 1) as f32)
+}
+
 pub struct PetGroup {
     pets: Vec<PetEngine>,
     seeds: Rng64,
@@ -63,12 +67,78 @@ impl PetGroup {
     }
 
     pub fn set_config(&mut self, config: PetConfig) {
+        let growing = self.pets.len() > 1 && config.size_px > self.config().size_px;
+        let previous = growing.then(|| self.pets.iter().map(|p| p.position).collect::<Vec<_>>());
         for (i, pet) in self.pets.iter_mut().enumerate() {
             let mut settings = config.clone();
             if i != 0 {
                 settings.species = pet.config.species;
             }
             pet.set_config(settings);
+        }
+        if let Some(previous) = previous {
+            self.space_floor_rows(&previous);
+        }
+    }
+
+    fn space_floor_rows(&mut self, previous: &[Point]) {
+        let size = self.config().size_px;
+        let mut rows: Vec<(Rect, Vec<usize>)> = Vec::new();
+        for (i, pet) in self.pets.iter().enumerate() {
+            let area = pet.area_at(pet.position);
+            if pet.perch.is_some() || pet.motion.is_some() || pet.position.y != area.bottom() {
+                continue;
+            }
+            if let Some((_, row)) = rows.iter_mut().find(|(a, _)| *a == area) {
+                row.push(i);
+            } else {
+                rows.push((area, vec![i]));
+            }
+        }
+        for (area, mut row) in rows {
+            if row.len() < 2 {
+                continue;
+            }
+            row.sort_by(|&a, &b| previous[a].x.total_cmp(&previous[b].x));
+            let sleeping = row.iter().all(|&i| {
+                let pet = &self.pets[i];
+                pet.action == ActionKind::Sleep && pet.turn.partner.is_some()
+            });
+            let room = (area.width - size).max(0.);
+            let gap = row_gap(size, room, row.len(), sleeping);
+            let left = area.left() + size.min(area.width) * 0.5;
+            let right = left + (room - gap * (row.len() - 1) as f32).max(0.);
+            let mut blocks: Vec<(f32, usize)> = Vec::new();
+            for (rank, &i) in row.iter().enumerate() {
+                let mut start = previous[i].x - gap * rank as f32;
+                let mut count = 1;
+                while let Some(&(x, n)) = blocks.last() {
+                    if x <= start {
+                        break;
+                    }
+                    blocks.pop();
+                    start += (x - start) * n as f32 / (n + count) as f32;
+                    count += n;
+                }
+                blocks.push((start, count));
+            }
+            let mut rank = 0;
+            for (start, count) in blocks {
+                for &i in &row[rank..rank + count] {
+                    self.pets[i].position.x = start.clamp(left, right) + rank as f32 * gap;
+                    rank += 1;
+                }
+            }
+            for &i in &row {
+                if let Some(other) = self.pets[i].turn.partner {
+                    if let Some(&j) = row.iter().find(|&&j| previous[j].x == other.x && j != i) {
+                        self.pets[i].turn.partner = Some(Point::new(
+                            self.pets[j].position.x,
+                            area.bottom() - size * 0.56,
+                        ));
+                    }
+                }
+            }
         }
     }
 
@@ -139,8 +209,7 @@ impl PetGroup {
         let size = first.config.size_px;
         let n = self.pets.len();
         let room = (area.width - size).max(0.);
-        let gap =
-            (size * if kind == Together::Sleep { 0.60 } else { 0.90 }).min(room / (n - 1) as f32);
+        let gap = row_gap(size, room, n, kind == Together::Sleep);
         let width = gap * (n - 1) as f32;
         let left = area.left() + size * 0.5;
         let start = left + (at.x - width * 0.5 - left).clamp(0., (room - width).max(0.));

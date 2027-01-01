@@ -201,3 +201,47 @@ fn autonomous_walks_leave_room_for_resting_neighbors() {
     assert!(travel > 1_000);
     assert_eq!(crowded, 0);
 }
+
+#[test]
+fn growing_a_row_keeps_its_center_order_and_sleep_spacing() {
+    for kind in [Together::Sit, Together::Look, Together::Sleep] {
+        let (mut g, mut i) = group();
+        let mut config = g.config().clone();
+        config.size_px = 85.;
+        config.reduced_motion = true;
+        g.set_config(config.clone());
+        g.gather(kind);
+        let before = g.step(&i);
+        for size in [160., 320.] {
+            config.size_px = size;
+            g.set_config(config.clone());
+            i.now_ms += 16;
+            let out = g.step(&i);
+            let gap = size * if kind == Together::Sleep { 0.6 } else { 0.9 };
+            for (index, pet) in out.pets.iter().enumerate() {
+                let x = before.pets[2].position.x + (index as f32 - 2.) * gap;
+                assert!((pet.position.x - x).abs() < 0.01, "{kind:?} {size} {index}");
+                assert_eq!(pet.action, before.pets[index].action);
+                assert_eq!(pet.facing, before.pets[index].facing);
+            }
+        }
+    }
+}
+
+#[test]
+fn growing_at_the_edge_uses_available_width_without_swapping_friends() {
+    let (mut g, mut i) = group();
+    let mut config = g.config().clone();
+    config.reduced_motion = true;
+    g.set_config(config.clone());
+    i.summon = true;
+    g.step(&i);
+    i.summon = false;
+    config.size_px = 240.;
+    g.set_config(config);
+    i.now_ms += 16;
+    let out = g.step(&i);
+    for (index, pet) in out.pets.iter().enumerate() {
+        assert!((pet.position.x - (120. + index as f32 * 216.)).abs() < 0.01);
+    }
+}

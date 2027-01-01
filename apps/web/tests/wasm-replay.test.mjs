@@ -307,3 +307,25 @@ test('pointing at edges animates the pet without changing a mock window', () => 
     engine.free();
   }
 });
+
+test('growing the seated trio keeps all three accessible in the live view and replay', () => {
+  const trio = { ...config, size_px: 85, friends: ['corgi', 'snow'] };
+  const engine = PetWasmClient.create(module, SEED, trio, displays);
+  const input = { now_ms: 1000, local_hour: 14, cursor: { x: 20, y: 100 } };
+  engine.step({ ...input, together: 'Sit' });
+  engine.step({ ...input, now_ms: 3400 });
+  const recorder = new Recorder(engine);
+  const large = { ...trio, size_px: 320 };
+  engine.updateConfig(large);
+  const results = [312, 600, 888].map((x, i) => {
+    const sample = { ...input, now_ms: 3500 + i * 16, cursor: { x, y: 600 }, shift_down: true };
+    recorder.push({ input: sample, config: i === 0 ? large : undefined });
+    const result = engine.step(sample);
+    assert.equal(result.focus, i);
+    assert.equal(result.step.position.x, x);
+    return result;
+  });
+  const replay = new ReplaySession(recorder.finish());
+  for (const i of [2, 0, 1]) assert.deepEqual(replay.seek(i), results[i]);
+  engine.free();
+});
