@@ -6,7 +6,7 @@ use crate::action::{
     ActionKind, BlendState, Facing, InterruptPriority, MicroMotionScheduler, MicroWindow,
     MovementMode, OverlayMicroMotion, BLEND_MS,
 };
-use crate::config::{ActivityRange, BodyProfile, PetConfig};
+use crate::config::{ActivityRange, BodyProfile, Liveliness, PetConfig};
 use crate::fullscreen::{FullscreenAction, FullscreenGuard, WindowsFullscreenSignal};
 use crate::geometry::{
     clamp_to_work_areas, display_by_id, display_for_rect, DisplayInfo, Footprint, Point, Rect,
@@ -401,6 +401,7 @@ pub struct PetEngine {
     surfaces: Vec<PerchSurface>,
     perch_wanted: bool,
     last_autonomous: Option<ActionKind>,
+    walks_since_run: u8,
     decision: Option<ActionKind>,
     cursor: Point,
     cursor_moved_ms: u64,
@@ -461,6 +462,7 @@ impl PetEngine {
             surfaces: Vec::new(),
             perch_wanted: false,
             last_autonomous: None,
+            walks_since_run: 0,
             decision: None,
             cursor: Point::default(),
             cursor_moved_ms: 0,
@@ -1348,6 +1350,26 @@ impl PetEngine {
         let still = if self.config.reduced_motion { 0.3 } else { 1.0 };
         let awake = if bias.playful > 0.0 { 0.4 } else { 1.0 };
         let after_sleep = if self.action == Sleep { 1.0 } else { 0.0 };
+        let mut walk = (0.8 + stats.curiosity) * (1.0 + bias.slow_walk);
+        let mut run = 0.2 + 0.5 * stats.playfulness + 2.5 * bias.playful;
+        // The top-three filter otherwise starves daytime runs. Reassign
+        // some of the walk score without increasing the movement budget.
+        if bias == CircadianBias::default()
+            && self.walks_since_run > 0
+            && self.last_autonomous != Some(Walk)
+            && !self.config.on_battery
+            && self.config.activity_range != ActivityRange::Quiet
+            && self.config.effective_liveliness() != Liveliness::Quiet
+        {
+            let share = if self.walks_since_run == 1 {
+                stats.playfulness
+            } else {
+                1.0
+            };
+            let shift = (walk - run) * share;
+            walk -= shift;
+            run += shift;
+        }
         let mut weights = vec![
             (Sit, 1.0 + stats.comfort),
             (Loaf, 0.6 + 0.5 * stats.comfort),
@@ -1358,14 +1380,8 @@ impl PetEngine {
             ),
             (Stretch, 0.15 + 3.0 * bias.stretch + after_sleep),
             (LookAt, 0.2 + 0.5 * stats.curiosity),
-            (
-                Walk,
-                (0.8 + stats.curiosity) * (1.0 + bias.slow_walk) * drowsy * still,
-            ),
-            (
-                Run,
-                (0.2 + 0.5 * stats.playfulness + 2.5 * bias.playful) * drowsy * still,
-            ),
+            (Walk, walk * drowsy * still),
+            (Run, run * drowsy * still),
             (
                 Jump,
                 (0.2 + 0.4 * stats.playfulness + 2.0 * bias.playful) * drowsy * still,
@@ -1439,6 +1455,11 @@ impl PetEngine {
         }
         let (kind, _, steps) = options.swap_remove(index);
         self.last_autonomous = Some(kind);
+        match kind {
+            ActionKind::Walk => self.walks_since_run = self.walks_since_run.saturating_add(1),
+            ActionKind::Run => self.walks_since_run = 0,
+            _ => {}
+        }
         self.decision = Some(kind);
         if kind == ActionKind::Jump {
             self.requests.push(ShellRequest::QueryWindowList);

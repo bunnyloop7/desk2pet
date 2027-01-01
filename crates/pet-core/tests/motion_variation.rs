@@ -129,3 +129,48 @@ fn changing_species_or_reducing_motion_retires_incompatible_variants() {
         assert_eq!(sim.tick(170).overlay.variation, MotionVariant::Regular);
     }
 }
+
+#[test]
+fn daytime_walks_leave_room_for_all_three_runs_without_a_lure() {
+    for species in ANIMALS {
+        let mut full_sessions = 0;
+        for seed in 0..12 {
+            let mut sim = Sim::new(
+                seed,
+                PetConfig {
+                    species,
+                    size_px: 160.0,
+                    ..Default::default()
+                },
+            );
+            let mut seen = [false; 9];
+            let until = sim.input.now_ms + 15 * 60_000;
+            while sim.input.now_ms < until {
+                let dt = sim
+                    .out
+                    .next_wake_ms
+                    .unwrap()
+                    .saturating_sub(sim.input.now_ms)
+                    .clamp(1, 500);
+                let out = sim.tick(dt);
+                let style = out.overlay.variation;
+                let start = match out.action {
+                    ActionKind::Walk => 0,
+                    ActionKind::Run => 3,
+                    ActionKind::Stand | ActionKind::Sit if style != MotionVariant::Regular => 6,
+                    _ => continue,
+                };
+                let index = MotionVariant::choices(species, out.action)
+                    .iter()
+                    .position(|v| *v == style)
+                    .unwrap();
+                seen[start + index] = true;
+            }
+            full_sessions += u8::from(seen.iter().all(|v| *v));
+        }
+        assert!(
+            full_sessions >= 8,
+            "{species:?} only {full_sessions}/12 sessions"
+        );
+    }
+}
