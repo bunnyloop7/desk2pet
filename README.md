@@ -6,12 +6,14 @@
 
 ## 한국어
 
-창 위에서 졸다가 커서가 움직이면 귀를 쫑긋하는 바탕화면 펫입니다. Windows와 macOS에서 한 마리를 골라 함께 지낼 수 있습니다. 웹 놀이터에서는 창을 움직이고 펫을 들어 올리며 놀 수 있습니다.
+창 위에서 졸다가 커서가 움직이면 귀를 쫑긋하는 바탕화면 펫입니다. Windows와 macOS에서 최대 다섯 마리와 함께 지낼 수 있습니다. 웹 놀이터에서는 창을 움직이고 펫을 들어 올리며 놀 수 있습니다.
 
 고양이는 살금살금 다가와 앞발을 내밉니다. 강아지는 코를 바닥에 대고 냄새를 쫓다가 놀자는 자세를 취합니다. 토끼는 뒷발로 바닥을 차고 뛰며 가끔 공중에서 몸을 비틉니다.
 
 ### 같이 놀기
 
+- **친구 추가** — 트레이, 메뉴 막대 또는 펫의 우클릭 메뉴에서 **친구 추가**를 고르세요. 웹에서는 **친구**를 누르세요. 함께 나란히 앉거나 서로 바라보고 붙어서 잘 수 있습니다. 마지막에 추가한 친구부터 보낼 수 있고, 다시 켜면 대표 펫만 남습니다.
+- **매달리기와 밀기** — 활성 창의 아랫변 바로 안쪽에서 `Shift`를 약 0.6초간 누르면 펫이 매달려 옆으로 이동합니다. 왼쪽이나 오른쪽 변에서는 창을 미는 시늉을 합니다. 창은 그대로 있습니다. 펫이 들어갈 여유가 있는 창에서 시도하세요.
 - **자리 짚기** — 창 안에서 원하는 상자의 윗변을 가리키고 `Shift`를 약 0.6초간 누르세요. 펫이 그 높이에 잠시 앉습니다. 창을 움직이면 몸이 뒤따라 기울고, 입력을 시작하면 자리를 비웁니다.
 - **구경하기** — 가까운 Dock이나 작업 표시줄에 커서를 잠깐 멈춰 보세요. 웹 놀이터에서는 작업창의 물고기, 화분, 털실도 반응합니다. 데스크톱에서는 커서와 창의 위치를 사용합니다. 다른 앱의 화면이나 글자를 읽지 않습니다.
 - **쓰다듬기** — 쉬는 펫 위에 0.4초 머문 다음, 누르지 말고 좌우로 한 번 문질러 보세요. 고양이는 눈을 감고 고개를 돌리고, 강아지는 꼬리를 흔들고, 토끼는 귀를 움직입니다.
@@ -43,12 +45,14 @@ npm --prefix apps/web run dev
 
 ## English
 
-A desktop pet that dozes on window ledges and perks up when your pointer moves. Choose one of nine companions on Windows or macOS, or try picking up a pet and moving windows in the web playground.
+A desktop pet that dozes on window ledges and perks up when your pointer moves. Choose up to five pets from nine designs on Windows or macOS, or try picking up a pet and moving windows in the web playground.
 
 Cats creep closer and reach out a paw. Dogs follow a scent and bow to invite play. Rabbits push off with both hind feet and sometimes twist in midair.
 
 ### Play and controls
 
+- **Add a friend** — Choose **Add a friend** in the tray, menu bar or a pet’s right-click menu. On the web, open **Friends**. Have them sit side by side, look at each other or nap together. You can remove the last friend you added. Only the main pet returns after a restart.
+- **Hang or push** — Hold `Shift` for about 0.6 seconds just inside the bottom edge of the active window. Your pet swings along the underside. Try the left or right edge to see it pretend to push. The window stays put. Leave enough space outside the edge for your pet.
 - **Point out a seat** — Aim at the top of a box inside a window and hold `Shift` still for about 0.6 seconds. Your pet sits there briefly, leans when the window moves and steps aside when you type.
 - **Explore** — Pause over the nearby Dock or taskbar. In the web playground, try the fish, plant and yarn in the Workspace window. The desktop app uses pointer and window positions. It does not read the contents of other apps.
 - **Pet** — Hover over a resting pet for 0.4 seconds, then move the pointer back and forth without pressing. Cats close their eyes and turn their heads, dogs wag their tails and rabbits twitch their ears.
