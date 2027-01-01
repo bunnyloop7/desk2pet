@@ -14,6 +14,7 @@ pub enum Together {
 pub(super) struct Turn {
     pub background: bool,
     pub wait: bool,
+    destinations: [Option<Point>; MAX_PETS - 1],
     pub window_busy: bool,
     pub partner: Option<Point>,
     pub formation: Option<(Together, Point, Point)>,
@@ -227,7 +228,20 @@ impl PetGroup {
             };
             let wait = others().filter(|p| p.roaming()).count() >= 2;
             let busy = others().any(|p| p.perch.is_some());
+            let mut destinations = [None; MAX_PETS - 1];
+            for (slot, other) in destinations.iter_mut().zip(others()) {
+                *slot = Some(
+                    other
+                        .queue
+                        .iter()
+                        .rev()
+                        .find_map(|step| step.to)
+                        .or_else(|| other.motion.map(|m| m.to))
+                        .unwrap_or(other.position),
+                );
+            }
             let pet = &mut self.pets[i];
+            pet.turn.destinations = destinations;
             if i != focus && !pet.turn.background {
                 pet.guard.cancel_pointer();
                 pet.lure.reset();
@@ -254,6 +268,15 @@ impl PetGroup {
 }
 
 impl PetEngine {
+    pub(super) fn room_at(&self, point: Point) -> bool {
+        let gap = self.config.size_px * 0.75;
+        self.turn
+            .destinations
+            .iter()
+            .flatten()
+            .all(|other| (other.x - point.x).abs() >= gap || (other.y - point.y).abs() >= gap)
+    }
+
     fn roaming(&self) -> bool {
         self.perch_wanted
             || self.priority == InterruptPriority::Autonomous

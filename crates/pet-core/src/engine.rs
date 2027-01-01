@@ -1327,6 +1327,10 @@ impl PetEngine {
     fn hop(&mut self) {
         let reach = self.rng.range_f32(60.0, 160.0) * self.scale();
         let to = self.wander_target(reach);
+        if !self.room_at(to) {
+            self.force(vec![Self::stand(1_000)]);
+            return;
+        }
         let steps = self.jump_steps(to, 450);
         self.force(steps);
     }
@@ -1367,9 +1371,25 @@ impl PetEngine {
                 ActivityRange::Free => y + self.rng.range_f32(-150.0, 150.0),
                 _ => area.bottom(),
             };
-            return self.clamp(Point::new(x, y));
         }
-        Point::new(x, y)
+        let candidate = |x| {
+            let point = Point::new(x, y);
+            if self.perch.is_none() {
+                self.clamp(point)
+            } else {
+                point
+            }
+        };
+        let to = candidate(x);
+        if self.room_at(to) {
+            return to;
+        }
+        let opposite = if x > self.position.x { -reach } else { reach };
+        let alternate = candidate((self.position.x + opposite).clamp(low, high.max(low)));
+        if self.position.distance_to(alternate) < self.config.size_px * 0.1 {
+            return to;
+        }
+        alternate
     }
 
     fn plan(&mut self, kind: ActionKind) -> Vec<Step> {
@@ -1559,6 +1579,13 @@ impl PetEngine {
         let mut options = Vec::new();
         for (kind, score) in scored {
             let steps = self.plan(kind);
+            if steps
+                .iter()
+                .filter_map(|step| step.to)
+                .any(|to| !self.room_at(to))
+            {
+                continue;
+            }
             if self.affordable(&steps) {
                 options.push((kind, score, steps));
             }
@@ -2071,7 +2098,7 @@ impl PetEngine {
         } else {
             self.clamp(point)
         };
-        if self.position.distance_to(to) < self.config.size_px * 0.2 {
+        if self.position.distance_to(to) < self.config.size_px * 0.2 || !self.room_at(to) {
             return;
         }
         let perch = window.map(|window| Perch {

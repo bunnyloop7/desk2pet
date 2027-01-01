@@ -179,3 +179,25 @@ fn a_single_query_and_watch_survive_pointer_focus_changes() {
         1
     );
 }
+
+#[test]
+fn autonomous_walks_leave_room_for_resting_neighbors() {
+    let (mut g, mut i) = group();
+    let mut travel = 0;
+    let mut crowded = 0;
+    for _ in 0..36_000 {
+        let pets = g.step(&i).pets;
+        i.now_ms += 100;
+        travel += pets.iter().filter(|p| p.action.is_movement()).count();
+        if pets.iter().enumerate().any(|(j, p)| {
+            p.action.is_rest()
+                && pets[..j]
+                    .iter()
+                    .any(|q| q.action.is_rest() && q.position.distance_to(p.position) < 120. * 0.60)
+        }) {
+            crowded += 1;
+        }
+    }
+    assert!(travel > 1_000);
+    assert_eq!(crowded, 0);
+}
