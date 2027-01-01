@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { PET_LOOKS, PET_SIZES } from '../src/types.ts';
+import { PET_LOOKS, PET_SIZE, petSize } from '../src/types.ts';
 import { MAX_FRAMES, Recorder, ReplaySession } from '../src/replay.ts';
 import { loadModule, PetWasmClient } from '../src/wasm.ts';
 
@@ -158,13 +158,18 @@ test('all pet portraits are distinct, persistent on reset and replayable through
   engine.free();
 });
 
-test('resizing to each preset keeps the floor and replay in sync', () => {
-  assert.deepEqual(PET_SIZES, [64, 96, 128, 160, 240, 320]);
+test('size restores a saved whole pixel value or the smaller default', () => {
+  assert.deepEqual(PET_SIZE, { min: 64, max: 320, initial: 85 });
+  for (const value of [null, '', '63', '321', 'foo', '165.6']) assert.equal(petSize(value), 85);
+  for (let px = 64; px <= 320; px++) assert.equal(petSize(String(px)), px);
+});
+
+test('slider changes keep the floor and replay in sync', () => {
   const engine = PetWasmClient.create(module, SEED, config, displays);
   const cursor = { x: 30, y: 100 };
   const initial = engine.step({ now_ms: 1000, local_hour: 14, cursor });
   const recorder = new Recorder(engine);
-  const frames = PET_SIZES.map((size_px, i) => {
+  const frames = [64, 85, 96, 121, 128, 160, 240, 320].map((size_px, i) => {
     const next = { ...config, size_px };
     const input = { now_ms: 1200 + 200 * i, local_hour: 14, cursor };
     engine.updateConfig(next);
@@ -178,7 +183,7 @@ test('resizing to each preset keeps the floor and replay in sync', () => {
     return result.frame;
   });
   const replay = new ReplaySession(recorder.finish());
-  for (const i of [5, 0, 3, 1, 4, 2]) assert.deepEqual(replay.seek(i).frame, frames[i]);
+  for (const i of [7, 0, 3, 1, 4, 2, 5, 6]) assert.deepEqual(replay.seek(i).frame, frames[i]);
   engine.free();
 });
 

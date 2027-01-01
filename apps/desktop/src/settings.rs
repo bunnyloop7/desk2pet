@@ -11,6 +11,13 @@ pub struct Row {
 }
 
 impl Row {
+    pub fn slider_value(&self) -> Option<u32> {
+        match self.choices.get(self.selected)?.action {
+            Some(MenuAction::SetSize(px)) => Some(px),
+            _ => None,
+        }
+    }
+
     fn new(label: &str, mut choices: Vec<MenuItem>, fallback: &str) -> Self {
         let selected = choices
             .iter()

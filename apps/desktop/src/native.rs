@@ -32,6 +32,9 @@ pub trait NativeShell: PlatformBackend {
     fn activate_pet_button(&self, _index: usize) -> bool {
         false
     }
+    fn set_size_slider(&self, _px: u32) -> bool {
+        false
+    }
     fn menu_entries(&self) -> u64;
 }
 
@@ -288,6 +291,7 @@ pub struct SmokeReport {
     pub frames_rendered: u64,
     pub menu_items: u64,
     pub pet_buttons: usize,
+    pub size_slider: bool,
     pub wakes: u64,
     pub elapsed_ms: u64,
 }
@@ -330,6 +334,7 @@ fn smoke_in<S: NativeShell>(
     relaunch_wakes(&mut host, &signaled, dir)?;
     let wakes = drive(&mut host, started, Some(duration));
     let mut pet_buttons = 0;
+    let mut size_slider = false;
     if host.backend().settings_active() {
         for (index, look) in pet_render::PetLook::ALL.into_iter().enumerate().rev() {
             if !host.backend().activate_pet_button(index) {
@@ -342,6 +347,20 @@ fn smoke_in<S: NativeShell>(
             }
             pet_buttons += 1;
         }
+        for px in [
+            crate::store::MIN_SLIDER_SIZE,
+            137,
+            crate::store::DEFAULT_PET_SIZE,
+        ] {
+            if !host.backend().set_size_slider(px) {
+                return Err("missing pet size slider".into());
+            }
+            host.tick(clock(host.backend(), started));
+            if host.engine_config().size_px != px as f32 {
+                return Err(format!("slider did not resize the pet to {px} px"));
+            }
+        }
+        size_slider = true;
     }
     let elapsed_ms = started.elapsed().as_millis() as u64;
     let displays = host.backend_mut().query_displays().len();
@@ -370,6 +389,7 @@ fn smoke_in<S: NativeShell>(
         frames_rendered,
         menu_items,
         pet_buttons,
+        size_slider,
         wakes,
         elapsed_ms,
     })

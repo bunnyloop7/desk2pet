@@ -1,6 +1,11 @@
 use super::*;
 use crate::settings::{native, SettingsForm};
+use crate::store::{MAX_SLIDER_SIZE, MIN_SLIDER_SIZE};
 use windows_sys::Win32::Graphics::Gdi::{CreateBitmap, CreateFontIndirectW, COLOR_BTNFACE, HFONT};
+use windows_sys::Win32::UI::Controls::{
+    InitCommonControlsEx, ICC_BAR_CLASSES, INITCOMMONCONTROLSEX, TBM_SETLINESIZE, TBM_SETPAGESIZE,
+    TBM_SETPOS, TBM_SETRANGEMAX, TBM_SETRANGEMIN, TBS_NOTICKS,
+};
 use windows_sys::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, GetDpiForWindow, SystemParametersInfoForDpi,
 };
@@ -10,17 +15,30 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SetWindowTextW, BM_SETCHECK, BM_SETIMAGE, BS_ICON, BS_PUSHLIKE, BS_RADIOBUTTON, CBN_SELCHANGE,
     CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL, CB_RESETCONTENT, CB_SETCURSEL, CW_USEDEFAULT,
     HICON, ICONINFO, IDC_ARROW, IMAGE_ICON, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SWP_NOMOVE,
-    SWP_NOZORDER, SW_SHOW, WM_COMMAND, WM_DPICHANGED, WM_SETFONT, WS_CAPTION, WS_CHILD, WS_SYSMENU,
-    WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    SWP_NOZORDER, SW_SHOW, WM_COMMAND, WM_DPICHANGED, WM_HSCROLL, WM_MOUSEWHEEL, WM_SETFONT,
+    WM_USER, WS_CAPTION, WS_CHILD, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
 const GALLERY: i32 = 54;
+const SIZE_SLIDER: usize = 15;
+const SIZE_READOUT: usize = 16;
+const TBM_GETPOS: u32 = WM_USER;
 const FIRST_PET: usize = 50;
 const FIRST_CHOICE: usize = 100;
 const STYLE: u32 = WS_CAPTION | WS_SYSMENU;
 
+unsafe fn preview_size(window: HWND, slider: HWND) {
+    let px = SendMessageW(slider, TBM_GETPOS, 0, 0) as u32;
+    let field = GetDlgItem(window, SIZE_READOUT as i32);
+    SetWindowTextW(field, wide(&format!("{px} px")).as_ptr());
+    push(PlatformEvent::SizePreview(px));
+}
+
 unsafe extern "system" fn proc(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match message {
+        WM_HSCROLL if l != 0 && l as HWND == GetDlgItem(window, SIZE_SLIDER as i32) => {
+            preview_size(window, l as HWND);
+        }
         WM_COMMAND if w >> 16 == CBN_SELCHANGE as usize => {
             let id = w & 0xffff;
             if let Some(row) = id.checked_sub(FIRST_CHOICE) {
@@ -81,6 +99,13 @@ pub(super) unsafe fn system_font(dpi: u32) -> HFONT {
 }
 
 unsafe fn create() -> HWND {
+    if InitCommonControlsEx(&INITCOMMONCONTROLSEX {
+        dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
+        dwICC: ICC_BAR_CLASSES,
+    }) == 0
+    {
+        return null_mut();
+    }
     let name = wide("Desk2petSettings");
     let class = WNDCLASSEXW {
         cbSize: size_of::<WNDCLASSEXW>() as u32,
@@ -148,9 +173,22 @@ pub(super) struct Preferences {
     dpi: u32,
     font: HFONT,
     portraits: Vec<Option<Portrait>>,
+    wheel_delta: i32,
 }
 
 impl Preferences {
+    pub fn set_size_slider(&self, px: u32) -> bool {
+        unsafe {
+            let slider = GetDlgItem(self.window, SIZE_SLIDER as i32);
+            if slider.is_null() {
+                return false;
+            }
+            SendMessageW(slider, TBM_SETPOS, 1, px as LPARAM);
+            SendMessageW(self.window, WM_HSCROLL, 0, slider as LPARAM);
+            true
+        }
+    }
+
     pub fn activate_pet_button(&self, index: usize) -> bool {
         use windows_sys::Win32::UI::WindowsAndMessaging::{BM_CLICK, BM_GETIMAGE};
         unsafe {
@@ -167,10 +205,30 @@ impl Preferences {
         self.requested || !self.window.is_null()
     }
 
-    pub unsafe fn route(&self, message: &MSG) -> bool {
-        !self.window.is_null()
-            && IsWindow(self.window) != 0
-            && IsDialogMessageW(self.window, message) != 0
+    pub unsafe fn route(&mut self, message: &MSG) -> bool {
+        if self.window.is_null() || IsWindow(self.window) == 0 {
+            return false;
+        }
+        if message.message == WM_MOUSEWHEEL {
+            let slider = GetDlgItem(self.window, SIZE_SLIDER as i32);
+            let mut rect: RECT = zeroed();
+            if !slider.is_null()
+                && GetWindowRect(slider, &mut rect) != 0
+                && (rect.left..rect.right).contains(&message.pt.x)
+                && (rect.top..rect.bottom).contains(&message.pt.y)
+            {
+                self.wheel_delta += (message.wParam >> 16) as i16 as i32;
+                let step = self.wheel_delta / 30;
+                self.wheel_delta %= 30;
+                if step != 0 {
+                    let value = SendMessageW(slider, TBM_GETPOS, 0, 0);
+                    SendMessageW(slider, TBM_SETPOS, 1, value + step as isize);
+                    preview_size(self.window, slider);
+                }
+                return true;
+            }
+        }
+        IsDialogMessageW(self.window, message) != 0
     }
 
     pub fn collect_closed(&mut self) {
@@ -285,6 +343,22 @@ impl Preferences {
         for (i, row) in form.rows.iter().enumerate() {
             let y = 54 + 34 * i as i32 + if i == 0 { 0 } else { GALLERY };
             label(20 + i, [24, y + 3, 174, 23], &row.label);
+            if let Some(value) = row.slider_value() {
+                let slider = control(
+                    SIZE_SLIDER,
+                    "msctls_trackbar32",
+                    WS_TABSTOP | TBS_NOTICKS,
+                    [204, y, 184, 26],
+                );
+                SetWindowTextW(slider, wide(&row.label).as_ptr());
+                SendMessageW(slider, TBM_SETRANGEMIN, 0, MIN_SLIDER_SIZE as LPARAM);
+                SendMessageW(slider, TBM_SETRANGEMAX, 0, MAX_SLIDER_SIZE as LPARAM);
+                SendMessageW(slider, TBM_SETLINESIZE, 0, 1);
+                SendMessageW(slider, TBM_SETPAGESIZE, 0, 8);
+                SendMessageW(slider, TBM_SETPOS, 1, value as LPARAM);
+                label(SIZE_READOUT, [397, y + 3, 61, 23], &format!("{value} px"));
+                continue;
+            }
             let combo = control(
                 FIRST_CHOICE + i,
                 "COMBOBOX",

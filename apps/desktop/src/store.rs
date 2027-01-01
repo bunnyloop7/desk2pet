@@ -12,6 +12,9 @@ use crate::paths::AppPaths;
 
 pub const SCHEMA_VERSION: u32 = 1;
 pub const HIDE_UNTIL_SUMMONED: u64 = u64::MAX;
+pub const DEFAULT_PET_SIZE: u32 = 160;
+pub const MIN_SLIDER_SIZE: u32 = 64;
+pub const MAX_SLIDER_SIZE: u32 = 320;
 pub const MIN_SIZE_PX: f32 = 16.0;
 pub const MAX_SIZE_PX: f32 = 2048.0;
 
@@ -52,6 +55,7 @@ impl AppSettings {
             locale: Locale::default(),
             pet: PetConfig {
                 convention: platform,
+                size_px: DEFAULT_PET_SIZE as f32,
                 ..PetConfig::default()
             },
             look: None,

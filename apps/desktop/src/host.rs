@@ -144,6 +144,7 @@ pub struct DesktopHost<B: PlatformBackend> {
     hide_shortcut: Option<String>,
     guide: Guide,
     settings_dirty: bool,
+    save_size_at: Option<u64>,
     suppress_onboarding: bool,
     suppress_settings_window: bool,
     startup_commands: Vec<PetCommand>,
@@ -242,6 +243,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
             notices: Vec::new(),
             guide: Guide::default(),
             settings_dirty: false,
+            save_size_at: None,
             suppress_onboarding,
             suppress_settings_window,
             startup_commands,
@@ -463,6 +465,9 @@ impl<B: PlatformBackend> DesktopHost<B> {
             gathered.commands.push(PetCommand::HideFor(Some(0)));
         }
 
+        if self.save_size_at.is_some_and(|at| at <= now) {
+            self.persist();
+        }
         if gathered.resumed || gathered.displays_changed || gathered.summon {
             self.backend.invalidate_surface();
         }
@@ -583,7 +588,11 @@ impl<B: PlatformBackend> DesktopHost<B> {
                 ));
         }
         HostTick {
-            next_wake_ms: output.next_wake_ms,
+            next_wake_ms: output
+                .next_wake_ms
+                .into_iter()
+                .chain(self.save_size_at)
+                .min(),
             visible: output.visible,
             quit: self.quit,
         }
@@ -600,6 +609,17 @@ impl<B: PlatformBackend> DesktopHost<B> {
             PlatformEvent::Hotkey(HotkeyId::Summon) => self.summon(gathered),
             PlatformEvent::Hotkey(HotkeyId::Hide) => self.hide(None, clock, gathered),
             PlatformEvent::MenuAction(action) => self.handle_menu(action, clock, gathered),
+            PlatformEvent::SizePreview(px) => {
+                let size =
+                    px.clamp(crate::store::MIN_SLIDER_SIZE, crate::store::MAX_SLIDER_SIZE) as f32;
+                if self.settings.pet.size_px != size {
+                    self.settings.pet.size_px = size;
+                    self.apply_config();
+                    // Update the pet on each tick. Rebuild menus and write the
+                    // settings file only after the last drag or wheel event.
+                    self.save_size_at = Some(clock.mono_ms.saturating_add(220));
+                }
+            }
             PlatformEvent::Window(event) => {
                 gathered.window_events.push(event);
                 if let Some(watch) = self.watch.as_mut() {
@@ -756,6 +776,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
     }
 
     fn persist(&mut self) {
+        self.save_size_at = None;
         self.settings_dirty = true;
         if self.store.save(&self.settings).is_err() {
             self.notify(NoticeKind::SaveFailed, "");

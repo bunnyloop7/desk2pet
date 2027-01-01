@@ -257,7 +257,10 @@ fn perch(rig: &mut Rig) {
         vec![window(42, "Editor", Rect::new(400.0, 600.0, 700.0, 300.0))];
     rig.tick(16);
     let position = rig.host.backend().last_output.as_ref().unwrap().position;
-    let grab = Point::new(position.x, position.y - 120.0);
+    let grab = Point::new(
+        position.x,
+        position.y - rig.host.engine_config().size_px / 2.0,
+    );
     let backend = rig.host.backend_mut();
     backend.cursor.pos = grab;
     backend.cursor.shift_down = true;
@@ -339,7 +342,10 @@ fn typing_is_inferred_from_system_input_without_mouse_change() {
     let mut rig = Rig::start(&dir, mock(MAC));
     rig.tick(16);
     let position = rig.host.backend().last_output.as_ref().unwrap().position;
-    rig.host.backend_mut().cursor.pos = Point::new(position.x, position.y - 120.0);
+    rig.host.backend_mut().cursor.pos = Point::new(
+        position.x,
+        position.y - rig.host.engine_config().size_px / 2.0,
+    );
     rig.run(600);
     let enabled = |rig: &Rig| {
         rig.host
@@ -742,7 +748,10 @@ fn output(rig: &Rig) -> &pet_core::StepOutput {
 fn settle(rig: &mut Rig) -> Point {
     rig.tick(16);
     let position = output(rig).position;
-    let grab = Point::new(position.x, position.y - 120.0);
+    let grab = Point::new(
+        position.x,
+        position.y - rig.host.engine_config().size_px / 2.0,
+    );
     let backend = rig.host.backend_mut();
     backend.cursor.pos = grab;
     backend.cursor.shift_down = true;
@@ -1120,6 +1129,52 @@ fn first_run_hints_follow_visibility_language_skip_and_replay() {
 }
 
 #[test]
+fn the_slider_previews_each_change_and_saves_the_last_value() {
+    for platform in [MAC, WINDOWS] {
+        let dir = TempDir::new("slider");
+        let mut rig = Rig::start(&dir, mock(platform));
+        rig.tick(16);
+        rig.menu(MenuAction::OpenSettings);
+        let saved = || {
+            SettingsStore::new(dir.paths(), platform)
+                .load()
+                .0
+                .pet
+                .size_px
+        };
+        assert_eq!(saved(), 160.0);
+        for px in [1000, 211, 72, 4, 93, 137] {
+            let tick = rig.send(PlatformEvent::SizePreview(px));
+            let expected = px.clamp(64, 320) as f32;
+            assert_eq!(
+                rig.host.backend().last_frame.as_ref().unwrap().size_px,
+                expected
+            );
+            assert_eq!(saved(), 160.0);
+            assert!(tick.next_wake_ms.is_some_and(|at| at <= rig.mono_ms + 220));
+        }
+        rig.tick(240);
+        assert_eq!(saved(), 137.0);
+        let form = rig.host.backend().form.as_ref().unwrap();
+        assert_eq!(
+            form.rows.iter().find_map(|row| row.slider_value()),
+            Some(137)
+        );
+        for menu in [rig.host.context_menu(), rig.host.tray_menu(rig.clock())] {
+            let checked = flatten(&menu)
+                .into_iter()
+                .filter(|item| item.checked && matches!(item.action, Some(MenuAction::SetSize(_))))
+                .collect::<Vec<_>>();
+            assert_eq!(checked.len(), 1);
+            assert_eq!(checked[0].action, Some(MenuAction::SetSize(137)));
+        }
+        rig.send(PlatformEvent::SizePreview(155));
+        rig.host.shutdown().unwrap();
+        assert_eq!(saved(), 155.0);
+    }
+}
+
+#[test]
 fn compact_sizes_apply_from_both_menus_and_survive_relaunch() {
     for platform in [MAC, WINDOWS] {
         let dir = TempDir::new("sizes");
@@ -1209,7 +1264,10 @@ fn wake_defers_a_summon_until_monitors_settle_and_blocks_stale_presses() {
         rig.run(350);
         assert_eq!(output(&rig).action, ActionKind::Run);
         rig.run(2100);
-        assert_eq!(output(&rig).position.y, 540.);
+        assert_eq!(
+            output(&rig).position.y,
+            420. + rig.host.engine_config().size_px / 2.
+        );
     }
 }
 

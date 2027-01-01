@@ -18,10 +18,12 @@
             </svg>
           </button>
         </div>
-        <label class="group">
-          <span data-i18n="pet.size"></span>
-          <select id="pet-size"></select>
-        </label>
+        <div class="group size-control">
+          <label for="pet-size" data-i18n="pet.size"></label>
+          <input id="pet-size" type="range" step="1" aria-describedby="pet-size-help" />
+          <output id="size-value" for="pet-size"></output>
+          <span id="pet-size-help" hidden data-i18n="pet.sizeHelp"></span>
+        </div>
         <div class="group" role="group" data-i18n-label="lang.label">
           <button type="button" data-set="lang" value="ko" lang="ko">한국어</button>
           <button type="button" data-set="lang" value="en" lang="en">English</button>

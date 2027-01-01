@@ -1564,6 +1564,10 @@ impl NativeShell for WindowsBackend {
         self.frames
     }
 
+    fn set_size_slider(&self, px: u32) -> bool {
+        self.preferences.set_size_slider(px)
+    }
+
     fn activate_pet_button(&self, index: usize) -> bool {
         self.preferences.activate_pet_button(index)
     }

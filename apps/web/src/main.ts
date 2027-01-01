@@ -2,7 +2,7 @@ import './style.css';
 import { Desktop } from './desktop.ts';
 import { dictionaries, type Key, type Lang } from './i18n.ts';
 import { setupPetPicker } from './picker.ts';
-import { PET_LOOKS, PET_SIZES } from './types.ts';
+import { PET_LOOKS, PET_SIZE, petSize } from './types.ts';
 import { Renderer } from './renderer.ts';
 import { Recorder, ReplaySession, type Recording } from './replay.ts';
 import type { ActionKind, DisplayInfo, InputEvent, PetCommand, PetConfig, PetInput, Rendered, WindowEvent } from './types.ts';
@@ -38,6 +38,7 @@ if (!(lang in dictionaries)) lang = 'en';
 const t = (key: Key) => dictionaries[lang][key];
 
 function translate(): void {
+  $('.size-control').title = t('pet.sizeHelp');
   document.documentElement.lang = lang;
   document.title = t('app.title');
   for (const node of document.querySelectorAll<HTMLElement>('[data-i18n]')) node.textContent = t(node.dataset.i18n as Key);
@@ -58,10 +59,17 @@ async function start(): Promise<void> {
   const menu = $('#menu');
   const renderer = new Renderer($<HTMLCanvasElement>('#pet'));
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  const size = $<HTMLSelectElement>('#pet-size');
-  const savedSize = stored('size');
-  const initialSize = PET_SIZES.find((px) => String(px) === savedSize) ?? 128;
-  for (const px of PET_SIZES) size.add(new Option(`${px} px`, String(px), false, px === initialSize));
+  const size = $<HTMLInputElement>('#pet-size');
+  const readout = $<HTMLOutputElement>('#size-value');
+  const initialSize = petSize(stored('size'));
+  size.min = String(PET_SIZE.min);
+  size.max = String(PET_SIZE.max);
+  const showSize = (px: number) => {
+    size.value = String(px);
+    readout.value = `${px} px`;
+    size.setAttribute('aria-valuetext', readout.value);
+  };
+  showSize(initialSize);
   const savedLook = stored('look');
   const initialLook = PET_LOOKS.find((look) => look === savedLook) ?? 'ink';
   const config: PetConfig = {
@@ -476,16 +484,27 @@ async function start(): Promise<void> {
     configDirty = true;
     wake();
   };
-  size.addEventListener('change', () => {
-    const px = PET_SIZES.find((choice) => String(choice) === size.value);
-    if (!px || px === config.size_px) return;
+  const resizePet = (px: number) => {
+    if (px === config.size_px) return;
     leaveReplay();
     const height = display().work_area.height;
     config.size_px = px;
+    showSize(px);
     store('size', String(px));
     if (height !== display().work_area.height) displaysDirty = true;
     reconfigure();
-  });
+  };
+  size.addEventListener('input', () => resizePet(size.valueAsNumber));
+  let wheel = 0;
+  $('.size-control').addEventListener('wheel', (event) => {
+    if (event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? -event.deltaY : event.deltaX;
+    wheel += event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? delta / 25 : delta * 4 / 3;
+    const change = Math.trunc(wheel);
+    wheel -= change;
+    resizePet(Math.max(PET_SIZE.min, Math.min(PET_SIZE.max, config.size_px + change)));
+  }, { passive: false });
   reduced.addEventListener('change', () => {
     config.reduced_motion = reduced.matches;
     reconfigure();

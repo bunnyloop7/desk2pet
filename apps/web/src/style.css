@@ -180,6 +180,10 @@ textarea:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 
   font-weight: 600;
 }
 #current-pet { width: 26px; height: 26px; }
+.size-control { gap: 7px; padding-inline: 9px; }
+.size-control label { font-size: 12px; color: var(--muted); }
+#pet-size { accent-color: var(--accent); width: clamp(80px, 8vw, 116px); height: 25px; margin: 0; cursor: pointer; }
+#size-value { width: 43px; text-align: right; font-variant-numeric: tabular-nums; }
 #pet-picker {
   width: min(474px, 100% - 24px);
   max-width: none;

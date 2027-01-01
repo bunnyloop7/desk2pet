@@ -4,9 +4,18 @@ use pet_render::PetLook;
 
 use crate::backend::{HidePreset, MenuAction};
 use crate::i18n::{text, Message};
-use crate::store::{AppSettings, Locale, HIDE_UNTIL_SUMMONED};
+use crate::store::{
+    AppSettings, Locale, DEFAULT_PET_SIZE, HIDE_UNTIL_SUMMONED, MAX_SLIDER_SIZE, MIN_SLIDER_SIZE,
+};
 
-const SIZES: [u32; 6] = [64, 96, 128, 160, 240, 320];
+const SIZES: [u32; 6] = [
+    MIN_SLIDER_SIZE,
+    96,
+    128,
+    DEFAULT_PET_SIZE,
+    240,
+    MAX_SLIDER_SIZE,
+];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct MenuItem {
@@ -94,15 +103,20 @@ fn pet_menu(settings: &AppSettings) -> MenuItem {
 }
 
 fn size_menu(settings: &AppSettings) -> MenuItem {
+    let selected = settings.pet.size_px.round() as u32;
+    let mut sizes = SIZES.to_vec();
+    if let Err(index) = sizes.binary_search(&selected) {
+        sizes.insert(index, selected);
+    }
     MenuItem::submenu(
         text(settings.locale, Message::Size),
-        SIZES
+        sizes
             .into_iter()
             .map(|size| {
                 MenuItem::choice(
                     format!("{size} px"),
                     MenuAction::SetSize(size),
-                    settings.pet.size_px == size as f32,
+                    selected == size,
                 )
             })
             .collect(),

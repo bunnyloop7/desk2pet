@@ -1,5 +1,6 @@
 use super::*;
 use crate::settings::{native, SettingsForm};
+use crate::store::{MAX_SLIDER_SIZE, MIN_SLIDER_SIZE};
 
 const WIDTH: f64 = 460.0;
 const FIRST_PET: isize = 500;
@@ -14,6 +15,80 @@ fn rect(x: f64, top: f64, width: f64, height: f64) -> CgRect {
         },
         size: CgSize { width, height },
     }
+}
+
+const SIZE_READOUT: isize = 701;
+const SIZE_SLIDER: isize = 702;
+
+unsafe extern "C" fn scroll_size(slider: Id, _: Sel, event: Id) {
+    let vertical = msg!(event, c"scrollingDeltaY"; f64);
+    let horizontal = msg!(event, c"scrollingDeltaX"; f64);
+    let delta = if vertical.abs() >= horizontal.abs() {
+        vertical
+    } else {
+        -horizontal
+    };
+    if delta == 0.0 {
+        return;
+    }
+    let step = if msg!(event, c"hasPreciseScrollingDeltas"; bool) {
+        delta * 0.45
+    } else {
+        delta.signum() * 4.0
+    };
+    let value = msg!(slider, c"doubleValue"; f64) + step;
+    msg!(slider, c"setDoubleValue:", value => f64; ());
+    preview_size(slider);
+}
+
+pub(super) unsafe extern "C" fn size_changed(_: Id, _: Sel, slider: Id) {
+    preview_size(slider);
+}
+
+unsafe fn preview_size(slider: Id) {
+    let px = msg!(slider, c"doubleValue"; f64).round() as u32;
+    let view = msg!(slider, c"superview"; Id);
+    let field = msg!(view, c"viewWithTag:", SIZE_READOUT => isize; Id);
+    if let Some(value) = string(&format!("{px} px")) {
+        msg!(field, c"setStringValue:", value.0 => CfRef; ());
+    }
+    signal(|signals| {
+        if let Some(PlatformEvent::SizePreview(previous)) = signals.events.last_mut() {
+            *previous = px;
+        } else {
+            signals.events.push(PlatformEvent::SizePreview(px));
+        }
+    });
+}
+
+unsafe fn size_slider(view: Id, target: Id, name: &str, px: u32, top: f64) -> Id {
+    let class = register_class(
+        c"Desk2petSizeSlider",
+        c"NSSlider",
+        &[(c"scrollWheel:", scroll_size)],
+        &[],
+    );
+    let slider = msg!(msg!(class, c"alloc"; Id), c"initWithFrame:", rect(197.0, top, 175.0, 26.0) => CgRect; Id);
+    msg!(slider, c"setMinValue:", f64::from(MIN_SLIDER_SIZE) => f64; ());
+    msg!(slider, c"setMaxValue:", f64::from(MAX_SLIDER_SIZE) => f64; ());
+    msg!(slider, c"setDoubleValue:", f64::from(px) => f64; ());
+    msg!(slider, c"setContinuous:", true => bool; ());
+    msg!(slider, c"setTag:", SIZE_SLIDER => isize; ());
+    msg!(slider, c"setTarget:", target => Id; ());
+    msg!(slider, c"setAction:", sel_registerName(c"resizePet:".as_ptr()) => Sel; ());
+    if let Some(label) = string(name) {
+        msg!(slider, c"setAccessibilityLabel:", label.0 => CfRef; ());
+    }
+    msg!(view, c"addSubview:", slider => Id; ());
+    msg!(slider, c"release"; ());
+    if let Some(label) = string(&format!("{px} px")) {
+        let field = msg!(super::class(c"NSTextField"), c"labelWithString:", label.0 => CfRef; Id);
+        msg!(field, c"setFrame:", rect(375.0, top + 4.0, 61.0, 22.0) => CgRect; ());
+        msg!(field, c"setAlignment:", 2 => isize; ());
+        msg!(field, c"setTag:", SIZE_READOUT => isize; ());
+        msg!(view, c"addSubview:", field => Id; ());
+    }
+    slider
 }
 
 pub(super) unsafe extern "C" fn changed(_: Id, _: Sel, sender: Id) {
@@ -98,6 +173,24 @@ pub(super) struct Preferences {
 }
 
 impl Preferences {
+    pub fn set_size_slider(&self, px: u32) -> bool {
+        let Some(window) = self.window else {
+            return false;
+        };
+        let _pool = Pool::new();
+        unsafe {
+            let view = msg!(window, c"contentView"; Id);
+            let slider = msg!(view, c"viewWithTag:", SIZE_SLIDER => isize; Id);
+            if slider.is_null() {
+                return false;
+            }
+            msg!(slider, c"setDoubleValue:", f64::from(px) => f64; ());
+            let action = msg!(slider, c"action"; Sel);
+            let target = msg!(slider, c"target"; Id);
+            msg!(slider, c"sendAction:to:", action => Sel, target => Id; bool)
+        }
+    }
+
     pub fn activate_pet_button(&self, index: usize) -> bool {
         let Some(window) = self.window else {
             return false;
@@ -160,7 +253,9 @@ impl Preferences {
                 msg!(window, c"setTitle:", title.0 => CfRef; ());
             }
             let previous = msg!(window, c"firstResponder"; Id);
-            let focus = if msg!(previous, c"isKindOfClass:", class(c"NSPopUpButton") => Id; bool) {
+            let focus = if msg!(previous, c"isKindOfClass:", class(c"NSPopUpButton") => Id; bool)
+                || msg!(previous, c"isKindOfClass:", class(c"NSSlider") => Id; bool)
+            {
                 msg!(previous, c"tag"; isize)
             } else {
                 0
@@ -180,6 +275,13 @@ impl Preferences {
             for (i, row) in form.rows.iter().enumerate() {
                 let top = 78.0 + i as f64 * 33.5 + if i == 0 { 0.0 } else { GALLERY };
                 label(view, rect(26.0, top + 4.0, 171.0, 22.0), &row.label, false);
+                if let Some(value) = row.slider_value() {
+                    let slider = size_slider(view, target, &row.label, value, top);
+                    if focus == SIZE_SLIDER {
+                        responder = slider;
+                    }
+                    continue;
+                }
                 let popup = msg!(msg!(class(c"NSPopUpButton"), c"alloc"; Id),
                     c"initWithFrame:pullsDown:", rect(197.0, top, 239.0, 26.0) => CgRect, false => bool; Id);
                 let menu = msg!(popup, c"menu"; Id);

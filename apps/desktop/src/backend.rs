@@ -90,6 +90,7 @@ pub enum MenuAction {
 pub enum PlatformEvent {
     Hotkey(HotkeyId),
     MenuAction(MenuAction),
+    SizePreview(u32),
     Window(TrackedWindowEvent),
     ActiveWindow(Option<Rect>),
     Fullscreen(FullscreenSignal),
