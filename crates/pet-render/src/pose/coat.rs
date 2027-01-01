@@ -14,7 +14,9 @@ impl Painter<'_> {
         let c = self.colors;
         let far = matches!(kind, PartKind::BackLegFar | PartKind::FrontLegFar);
         let fill = if far {
-            c.body.mix(c.outline, 0.35 + 0.073 * travel)
+            c.body.mix(c.outline, 0.35 + 0.073 * travel - 0.24 * pads)
+        } else if self.design == PetLook::Ink {
+            c.body.mix(c.accent, 0.135 * pads)
         } else {
             c.body
         };
@@ -30,7 +32,9 @@ impl Painter<'_> {
             PetSpecies::Dog => (b.paw_radius * 1.023, b.leg_radius * 1.04),
             _ => (b.paw_radius, b.leg_radius * if back { 1.14 } else { 1.06 }),
         };
-        let sock = if matches!(self.design, PetLook::Ink | PetLook::Calico | PetLook::Snow) {
+        let sock = if self.design == PetLook::Ink {
+            fill.mix(c.accent, 0.070 * travel)
+        } else if matches!(self.design, PetLook::Calico | PetLook::Snow) {
             fill
         } else {
             c.accent.mix(c.body, if far { 0.20 } else { 0.02 })
@@ -110,6 +114,18 @@ impl Painter<'_> {
                 start,
                 &curve[..2],
                 self.line(c.outline.fade(0.40), b.outline_width * 0.66),
+            ));
+        }
+        if pads > 0.0 && !back {
+            let edge = if self.design == PetLook::Ink {
+                c.accent
+            } else {
+                c.outline
+            };
+            shapes.push(self.arc_line(
+                (curve[1][2], curve[1][3]),
+                &curve[2..5],
+                self.line(edge.fade(pads * 0.58), b.outline_width * 0.82),
             ));
         }
         if pads > 0.0 && self.design.species() == PetSpecies::Rabbit {

@@ -22,6 +22,7 @@ use crate::physics::{
     hit_test_grab_zone, hold_milestone, stride_phase_for_distance, GrabZone, HoldMilestone,
     HoldPhysics, HoldPose,
 };
+use crate::variation::{MotionVariant, Repertoire};
 use crate::windows::{
     build_perch_surfaces, score_surfaces, PerchConfig, PerchSurface, SurfaceKind, WindowSnapshot,
     MIN_PERCH_HEIGHT, MIN_PERCH_WIDTH,
@@ -349,6 +350,13 @@ struct Press {
     zone: GrabZone,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct KeyPose {
+    action: ActionKind,
+    phase: f32,
+    variation: MotionVariant,
+}
+
 #[derive(Clone, Debug)]
 pub struct PetEngine {
     config: PetConfig,
@@ -368,9 +376,11 @@ pub struct PetEngine {
     ends_ms: u64,
     motion: Option<Motion>,
     queue: VecDeque<Step>,
-    shown: (ActionKind, f32),
+    repertoire: Repertoire,
+    variation: MotionVariant,
+    shown: KeyPose,
     shown_facing: Facing,
-    blend_from: Option<(ActionKind, f32, u64)>,
+    blend_from: Option<(KeyPose, u64)>,
     stride_phase: f32,
     hold: Option<HoldSession>,
     press: Option<Press>,
@@ -426,7 +436,9 @@ impl PetEngine {
             ends_ms: 0,
             motion: None,
             queue: VecDeque::new(),
-            shown: (ActionKind::Stand, 0.0),
+            repertoire: Repertoire::new(seed),
+            variation: MotionVariant::Regular,
+            shown: KeyPose::default(),
             shown_facing: Facing::Right,
             blend_from: None,
             stride_phase: 0.0,
@@ -505,6 +517,13 @@ impl PetEngine {
     }
 
     pub fn set_config(&mut self, config: PetConfig) {
+        if self.config.species != config.species
+            || (config.reduced_motion && !self.config.reduced_motion)
+        {
+            self.variation = MotionVariant::Regular;
+            self.shown.variation = MotionVariant::Regular;
+            self.blend_from = None;
+        }
         let interrupted_grab =
             self.config.species != config.species && (self.hold.is_some() || self.press.is_some());
         let display_changed = self.config.pinned_display_id != config.pinned_display_id;
@@ -743,7 +762,9 @@ impl PetEngine {
 
     fn phase(&self) -> f32 {
         if self.action.is_rest() {
-            return self.micro.phase(self.now_ms);
+            return self
+                .micro
+                .phase(self.now_ms, self.variation != MotionVariant::Regular);
         }
         if self.action.is_stride_locked() && (self.motion.is_some() || self.following) {
             return self.stride_phase;
@@ -778,7 +799,17 @@ impl PetEngine {
     fn begin(&mut self, step: Step) {
         self.close_spending();
         self.stop_micro();
-        self.blend_from = Some((self.shown.0, self.shown.1, self.now_ms));
+        self.blend_from = Some((self.shown, self.now_ms));
+        self.variation = if self.config.reduced_motion {
+            MotionVariant::Regular
+        } else {
+            self.repertoire.travel(
+                self.config.species,
+                step.action,
+                step.priority == InterruptPriority::Lure,
+                circadian_bias(self.local_hour).slow_walk > 0.0,
+            )
+        };
         if step.action.is_stride_locked() && !self.action.is_stride_locked() {
             self.stride_phase = 0.0;
         }
@@ -1146,7 +1177,7 @@ impl PetEngine {
 
     fn move_to(&mut self, next: Point) {
         if self.action.is_stride_locked() {
-            let stride = self.profile.stride_for(self.action);
+            let stride = self.variation.stride(self.profile, self.action);
             let advanced = self.stride_phase * stride + self.position.distance_to(next);
             self.stride_phase = stride_phase_for_distance(advanced, stride);
         }
@@ -2211,11 +2242,27 @@ impl PetEngine {
         let ratio = self.config.autonomous_budget_ratio();
         let budget = &mut self.micro_budget;
         let now = self.now_ms;
-        let (overlay, finished) = self.micro.tick(window, &mut self.rng, |duration| {
+        let was_active = self.micro.is_active();
+        let (mut overlay, finished) = self.micro.tick(window, &mut self.rng, |duration| {
             budget.allows(now, duration + BUDGET_MARGIN_MS, ratio)
         });
         if let Some((start, end)) = finished {
             self.micro_budget.record(start, end);
+        }
+        if !overlay.active {
+            self.variation = MotionVariant::Regular;
+        } else if !was_active
+            && !self.config.reduced_motion
+            && matches!(self.action, ActionKind::Stand | ActionKind::Sit)
+            && self.micro.can_gesture()
+        {
+            self.variation = self.repertoire.gesture(self.config.species, self.action);
+        }
+        if self.variation != MotionVariant::Regular {
+            overlay = OverlayMicroMotion {
+                active: true,
+                ..Default::default()
+            };
         }
         overlay
     }
@@ -2298,11 +2345,16 @@ impl PetEngine {
         mut overlay: OverlayMicroMotion,
     ) -> StepOutput {
         let phase = self.phase();
-        let blend = self.blend_from.and_then(|(from_action, from_phase, at)| {
+        overlay.variation = self.variation;
+        let blend = self.blend_from.and_then(|(from, at)| {
             let elapsed = self.now_ms.saturating_sub(at);
-            (elapsed < u64::from(BLEND_MS)).then_some(BlendState {
-                from_action,
-                from_phase,
+            if elapsed >= u64::from(BLEND_MS) {
+                return None;
+            }
+            overlay.from_variation = from.variation;
+            Some(BlendState {
+                from_action: from.action,
+                from_phase: from.phase,
                 to_action: self.action,
                 elapsed_ms: elapsed as u32,
                 duration_ms: BLEND_MS,
@@ -2310,7 +2362,11 @@ impl PetEngine {
         });
         let moving = self.track_pose(&mut overlay);
         let next_wake_ms = self.next_wake(blend.is_some() || moving, &overlay);
-        self.shown = (self.action, phase);
+        self.shown = KeyPose {
+            action: self.action,
+            phase,
+            variation: self.variation,
+        };
         self.shown_facing = overlay.tracking.turn.map_or(self.facing, |t| {
             if t.body < 0.0 {
                 Facing::Left

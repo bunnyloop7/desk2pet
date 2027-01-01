@@ -1,6 +1,8 @@
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-use pet_core::{ActionKind, BodyProfile, Facing, PetConfig, PetSpecies, Point, StepOutput, Turn};
+use pet_core::{
+    ActionKind, BodyProfile, Facing, MotionVariant, PetConfig, PetSpecies, Point, StepOutput, Turn,
+};
 
 use crate::palette::{Color, Palette, PetAppearance};
 use crate::PetLook;
@@ -8,7 +10,9 @@ use crate::PetLook;
 mod anatomy;
 mod coat;
 mod gait;
+mod gesture;
 mod head;
+mod reaction;
 use crate::raster::{part_bounds, union_bounds};
 use crate::scene::{PartKind, PartTransform, PetVisualFrame, ShapePrimitive, Style};
 
@@ -41,7 +45,7 @@ macro_rules! rig {
 rig! {
     linear {
         torso_x, torso_y, torso_sx, torso_sy, arch, torso_alpha,
-        head_x, head_y, head_scale, yaw, ear_flat,
+        head_x, head_y, head_scale, yaw, ear_flat, nose_lift, paired_paws,
         front_near_hx, front_near_hy, front_near_px, front_near_py,
         front_far_hx, front_far_hy, front_far_px, front_far_py,
         back_near_hx, back_near_hy, back_near_px, back_near_py,
@@ -193,7 +197,7 @@ struct Posing<'a> {
 }
 
 impl Posing<'_> {
-    fn pose(&self, action: ActionKind, phase: f32) -> Rig {
+    fn pose(&self, action: ActionKind, phase: f32, variation: MotionVariant) -> Rig {
         use ActionKind::*;
         let phase = if phase.is_finite() {
             phase.clamp(0.0, 1.0)
@@ -204,7 +208,7 @@ impl Posing<'_> {
         let bump = (PI * phase).sin().max(0.0);
         let mut r = standing();
         match action {
-            Walk | Run | Stalk => self.gait(&mut r, action, phase),
+            Walk | Run | Stalk => self.gait(&mut r, action, phase, variation),
             Jump => {
                 let y = -0.07 * bump;
                 r.airborne(0.5, 0.6);
@@ -215,6 +219,7 @@ impl Posing<'_> {
                 r.back_near(0.32, 0.72 + y, 0.29, 0.87 + y);
                 r.back_far(0.38, 0.72 + y, 0.39, 0.86 + y);
                 r.tail(0.30, 0.66 + y, -2.7, -2.4, -1.9);
+                self.leap(&mut r, phase);
             }
             Land => {
                 let squash = 1.0 - phase;
@@ -330,18 +335,7 @@ impl Posing<'_> {
                 (r.eye_open, r.happy, r.yaw) = (0.0, -1.0, 0.1);
                 r.shadow_w = 0.355;
             }
-            Stretch => {
-                let mut bow = standing();
-                bow.torso(0.43, 0.68, FRAC_PI_2 + 0.45, 0.82, 1.4);
-                bow.head(0.642, 0.70, -0.12);
-                bow.front_near(0.62, 0.78, 0.91, 0.919);
-                bow.front_far(0.56, 0.78, 0.84, 0.90);
-                bow.back_near(0.28, 0.66, 0.30, GROUND);
-                bow.back_far(0.35, 0.66, 0.39, 0.92);
-                bow.tail(0.22, 0.54, -2.0, -1.6, -1.1);
-                (bow.eye_open, bow.happy) = (0.0, 1.0);
-                r = r.blend(&bow, smoothstep(bump));
-            }
+            Stretch => r = self.stretch(phase),
             LookAt => {
                 r = sitting();
                 r.head_rot = -0.255;
@@ -351,30 +345,7 @@ impl Posing<'_> {
                 (r.yaw, r.wide) = (0.7, 0.4);
                 r.tail_2 += 0.3 * wave;
             }
-            PawTap => {
-                r = sitting();
-                let windup = pulse(phase, 0.0, 0.18, 0.38);
-                let strike = pulse(phase, 0.12, 0.394, 0.90);
-                let lift = 0.42 * pulse(phase, 0.075, 0.344, 0.93)
-                    + 0.58 * pulse(phase, 0.275, 0.416, 0.68);
-                let settle = pulse(phase, 0.53, 0.72, 0.99);
-                let pitch = self.step.overlay.tracking.head.y;
-                r.front_near_hx += 0.057 * strike;
-                r.front_near_hy -= 0.031 * lift;
-                r.front_near_px += (0.899 - r.front_near_px) * strike + 0.029 * windup;
-                r.front_near_py -= (0.382 - 0.075 * pitch) * lift;
-                r.torso_rot += 0.125 * strike - 0.069 * windup;
-                r.head_rot = 0.13 * strike - 0.17 * windup - 0.061 * settle;
-                r.head_x += 0.022 * strike - 0.024 * windup;
-                r.head_y += 0.032 * windup - 0.024 * strike + 0.018 * settle;
-                r.ear_left -= 0.27 * windup;
-                r.ear_right += 0.27 * settle;
-                r.tail_2 += 0.54 * windup - 0.33 * settle;
-                r.eye_open = 1.0 - pulse(phase, 0.55, 0.66, 0.805);
-                r.happy = settle;
-                r.fore_pad = strike;
-                (r.yaw, r.wide) = (0.4 + 0.27 * strike, 0.65 * windup + 0.28 * strike);
-            }
+            PawTap => r = self.paw_tap(phase),
             Startle => {
                 r.torso(0.424, 0.628, FRAC_PI_2, 1.12, 1.216);
                 r.head(0.632, 0.477, -0.08);
@@ -471,6 +442,7 @@ impl Posing<'_> {
         r.gape = match action {
             Startle | GrabStart | HoldArmpits => 1.0,
             PawTap => 0.83 * r.fore_pad,
+            Stretch if self.design.species() == PetSpecies::Dog => bump,
             Run | Fly => 0.72,
             _ => 0.0,
         };
@@ -481,7 +453,10 @@ impl Posing<'_> {
             r.back_near_px += lag * ahead;
             r.back_far_px += lag * ahead;
         }
-        self.anatomy(&mut r, action, phase);
+        self.anatomy(&mut r, action, phase, variation);
+        if matches!(action, Stand | Sit) {
+            self.gesture(&mut r, variation, phase);
+        }
         r
     }
 
@@ -808,7 +783,7 @@ impl Painter<'_> {
             (rig.front_far_hx, rig.front_far_hy),
             (rig.front_far_px, rig.front_far_py),
             rig.front_alpha,
-            rig.fore_pad * rig.hind_pad,
+            rig.fore_pad * rig.hind_pad.max(rig.paired_paws),
             rig.travel,
         );
         self.torso(rig);
@@ -829,12 +804,12 @@ impl Painter<'_> {
             rig.travel,
         );
         if rig.fore_pad > rig.hind_pad {
-            if let Some(paw) = self
-                .parts
-                .iter_mut()
-                .find(|p| p.kind == PartKind::FrontLegNear)
-            {
-                paw.z_index = PartKind::FaceOverlay as i32;
+            for paw in &mut self.parts {
+                if paw.kind == PartKind::FrontLegNear
+                    || (rig.paired_paws > 0.18 && paw.kind == PartKind::FrontLegFar)
+                {
+                    paw.z_index = PartKind::FaceOverlay as i32 + i32::from(rig.paired_paws > 0.18);
+                }
             }
         }
         self.head(rig);
@@ -869,10 +844,14 @@ pub fn build_frame_with_look(
         profile: config.species.body_profile(size),
         size,
     };
-    let mut rig = posing.pose(step.action, step.phase);
+    let mut rig = posing.pose(step.action, step.phase, step.overlay.variation);
     let blend = step.blend.filter(|b| b.weight() < 1.0);
     if let Some(blend) = blend {
-        let from = posing.pose(blend.from_action, blend.from_phase);
+        let from = posing.pose(
+            blend.from_action,
+            blend.from_phase,
+            step.overlay.from_variation,
+        );
         rig = from.blend(&rig, smoothstep(blend.weight()));
         if step.action == ActionKind::Sit && blend.from_action.is_stride_locked() {
             let landing = (PI * blend.weight()).sin().powi(2);

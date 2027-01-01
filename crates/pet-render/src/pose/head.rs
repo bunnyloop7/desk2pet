@@ -366,7 +366,14 @@ impl Painter<'_> {
             }
             // Fold at the ear root near the canvas edge. Moving the whole pose would slide planted feet.
             let bounds = part_bounds(ear_part).expect("visible ear");
-            let pad = self.size * (RIM_WIDTH + 0.008);
+            // The long ears share the sprite with the thicker rim around
+            // Snow's seated hind paws, including the slight baseline offset.
+            let foot_room = if self.design == PetLook::Snow {
+                0.012 * (1.0 - r.travel)
+            } else {
+                0.0
+            };
+            let pad = self.size * (RIM_WIDTH + 0.008 + foot_room);
             let mut factor = 1.0_f32;
             for (pivot, edge) in [
                 (ear_part.x, bounds.x),
@@ -549,8 +556,8 @@ impl Painter<'_> {
                 ));
                 shapes.push(self.ellipse(
                     0.0,
-                    0.074,
-                    0.018,
+                    0.074 - rig.nose_lift,
+                    0.018 + rig.nose_lift * 0.21,
                     0.012,
                     Self::flat(Color::rgb(0xcb7476)),
                 ));

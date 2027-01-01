@@ -3,7 +3,7 @@ use std::cell::Cell;
 
 use pet_core::{
     foot_slide_error_px, ActionKind, BlendState, CursorShape, Facing, HoldPose, InterruptPriority,
-    MovementMode, OverlayMicroMotion, PetConfig, Point, StepOutput,
+    MotionVariant, MovementMode, OverlayMicroMotion, PetConfig, Point, StepOutput,
 };
 use pet_render::{
     build_frame, raster_side_px, rasterize_frame, CatAppearance, FrameBudgetTracker, PartKind,
@@ -714,58 +714,148 @@ fn foot_contacts_match_each_species_stride_on_both_sides() {
                 ..Default::default()
             };
             for kind in [ActionKind::Walk, ActionKind::Run, ActionKind::Stalk] {
-                let stride = config.species.body_profile(size_px).stride_for(kind);
-                for direction in [-1.0, 1.0] {
-                    let mut pins = [None::<f32>; 4];
-                    let mut contacts = [0; 4];
-                    let mut samples = Vec::new();
-                    // Two complete cycles also catch slip through the phase wrap.
-                    for n in 0..200 {
-                        let phase = (n % 100) as f32 / 100.0;
-                        let distance = n as f32 * stride / 100.0;
-                        let mut out = step(kind, phase);
-                        out.facing = if direction > 0.0 {
-                            Facing::Right
-                        } else {
-                            Facing::Left
-                        };
-                        let built = build_frame_with_look(&out, &config, &appearance, Some(design));
-                        let mut reported = false;
-                        let mut grounded = false;
-                        for (j, [x, y]) in paws(&built).into_iter().enumerate() {
-                            if (y - 0.92 * size_px).abs() > 0.0001 {
-                                pins[j] = None;
-                                continue;
+                let mut variations = MotionVariant::choices(config.species, kind).to_vec();
+                variations.dedup();
+                for style in variations {
+                    let stride = style.stride(config.species.body_profile(size_px), kind);
+                    for direction in [-1.0, 1.0] {
+                        let mut pins = [None::<f32>; 4];
+                        let mut contacts = [0; 4];
+                        let mut samples = Vec::new();
+                        // Two complete cycles also catch slip through the phase wrap.
+                        for n in 0..200 {
+                            let phase = (n % 100) as f32 / 100.0;
+                            let distance = n as f32 * stride / 100.0;
+                            let mut out = step(kind, phase);
+                            out.overlay.variation = style;
+                            out.facing = if direction > 0.0 {
+                                Facing::Right
+                            } else {
+                                Facing::Left
+                            };
+                            let built =
+                                build_frame_with_look(&out, &config, &appearance, Some(design));
+                            let mut reported = false;
+                            let mut grounded = false;
+                            for (j, [x, y]) in paws(&built).into_iter().enumerate() {
+                                if (y - 0.92 * size_px).abs() > 0.0001 {
+                                    pins[j] = None;
+                                    continue;
+                                }
+                                contacts[j] += 1;
+                                grounded = true;
+                                reported |=
+                                    built.foot_contact_x.is_some_and(|p| (p - x).abs() < 0.001);
+                                let world = x + direction * distance;
+                                let drift = (world - *pins[j].get_or_insert(world)).abs();
+                                worst = worst.max(drift);
+                                assert!(
+                                    drift <= 2.0,
+                                    "{design:?} {style:?} {kind:?} {size_px} {j} {phase} {drift}"
+                                );
                             }
-                            contacts[j] += 1;
-                            grounded = true;
-                            reported |= built.foot_contact_x.is_some_and(|p| (p - x).abs() < 0.001);
-                            let world = x + direction * distance;
-                            let drift = (world - *pins[j].get_or_insert(world)).abs();
-                            worst = worst.max(drift);
-                            assert!(
-                                drift <= 2.0,
-                                "{design:?} {kind:?} {size_px} {j} {phase} {drift}"
+                            assert_eq!(reported, grounded, "{design:?} {style:?} {kind:?} {phase}");
+                            assert_eq!(
+                                built.foot_contact_x.is_some(),
+                                grounded,
+                                "{design:?} {style:?} {kind:?} {phase}"
                             );
+                            samples.push((distance, phase));
                         }
-                        assert_eq!(reported, grounded, "{design:?} {kind:?} {phase}");
-                        assert_eq!(
-                            built.foot_contact_x.is_some(),
-                            grounded,
-                            "{design:?} {kind:?} {phase}"
+                        assert!(
+                            contacts.iter().all(|&c| (70..=144).contains(&c)),
+                            "{design:?} {style:?} {kind:?} {contacts:?}"
                         );
-                        samples.push((distance, phase));
+                        assert!(foot_slide_error_px(&samples, stride) <= 2.0);
                     }
-                    assert!(
-                        contacts.iter().all(|&c| (70..=144).contains(&c)),
-                        "{design:?} {kind:?} {contacts:?}"
-                    );
-                    assert!(foot_slide_error_px(&samples, stride) <= 2.0);
                 }
             }
         }
     }
     println!("max planted paw drift over all presets: {worst:.5}px");
+}
+
+#[test]
+fn small_pets_show_distinct_performances_and_return_to_neutral() {
+    use pet_render::{build_frame_with_look, PetLook};
+    let appearance = CatAppearance::default();
+    for design in PetLook::ALL {
+        let config = PetConfig {
+            species: design.species(),
+            size_px: 64.0,
+            ..Default::default()
+        };
+        let build =
+            |out: &StepOutput| build_frame_with_look(out, &config, &appearance, Some(design));
+        let pixels = |out: &StepOutput| rasterize_frame(&build(out), 64, 64).data;
+        let changes = |a: &[u8], b: &[u8]| {
+            a.as_chunks::<4>()
+                .0
+                .iter()
+                .zip(b.as_chunks::<4>().0)
+                .filter(|(p, q)| {
+                    p[3].abs_diff(q[3]) > 16
+                        || (p[3] > 32 && p.iter().zip(*q).any(|(x, y)| x.abs_diff(*y) > 24))
+                })
+                .count()
+        };
+        for kind in [
+            ActionKind::Walk,
+            ActionKind::Run,
+            ActionKind::Sit,
+            ActionKind::Stand,
+        ] {
+            let mut samples = Vec::<Vec<u8>>::new();
+            for style in MotionVariant::choices(config.species, kind) {
+                let state = |phase| {
+                    let mut out = step(kind, phase);
+                    out.overlay.variation = style;
+                    out
+                };
+                let start = pixels(&state(0.0));
+                let end = pixels(&state(1.0));
+                assert!(
+                    changes(&start, &end) < 4,
+                    "{design:?} {style:?} failed to loop"
+                );
+                if kind.is_rest() {
+                    assert_eq!(start, pixels(&step(kind, 0.0)), "{design:?} {style:?}");
+                }
+                let mut sample = Vec::new();
+                for phase in [0.18, 0.34, 0.49, 0.63, 0.81] {
+                    sample.extend(pixels(&state(phase)));
+                    let mut out = state(phase);
+                    for y in [-0.88, 0.88] {
+                        out.overlay.tracking.head = Point::new(0.475, y);
+                        let b = build(&out).bounding_box;
+                        assert!(
+                            b.x >= -0.0001
+                                && b.y >= -0.0001
+                                && b.right() <= 64.0001
+                                && b.bottom() <= 64.0001,
+                            "{design:?} {kind:?} {style:?} {phase} {b:?}"
+                        );
+                    }
+                }
+                for other in &samples {
+                    let changed = changes(other, &sample);
+                    assert!(
+                        changed > 320,
+                        "{design:?} {kind:?} {style:?} only {changed} changed pixels"
+                    );
+                }
+                samples.push(sample);
+
+                let mut transition = blended(kind, ActionKind::Sleep, 0);
+                transition.overlay.from_variation = style;
+                assert_eq!(
+                    build(&transition).parts,
+                    build(&state(0.6)).parts,
+                    "{design:?} {style:?} lost on interruption"
+                );
+            }
+        }
+    }
 }
 
 #[test]

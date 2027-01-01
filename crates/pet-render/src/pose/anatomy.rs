@@ -1,14 +1,20 @@
 use super::*;
 
 impl Posing<'_> {
-    pub(super) fn anatomy(&self, r: &mut Rig, action: ActionKind, phase: f32) {
+    pub(super) fn anatomy(
+        &self,
+        r: &mut Rig,
+        action: ActionKind,
+        phase: f32,
+        variation: MotionVariant,
+    ) {
         use ActionKind::*;
         if action == Splat {
             r.front_near_px -= 0.022;
             r.back_near_px += 0.022;
         }
         match self.design.species() {
-            PetSpecies::Dog => self.dog(r, action, phase),
+            PetSpecies::Dog => self.dog(r, action, phase, variation),
             PetSpecies::Rabbit => self.rabbit(r, action),
             PetSpecies::Cat => {
                 if matches!(
@@ -70,7 +76,7 @@ impl Posing<'_> {
         }
     }
 
-    fn dog(&self, r: &mut Rig, action: ActionKind, phase: f32) {
+    fn dog(&self, r: &mut Rig, action: ActionKind, phase: f32, variation: MotionVariant) {
         use ActionKind::*;
         let long = self.design == PetLook::Dachshund;
         let corgi = self.design == PetLook::Corgi;
@@ -149,7 +155,25 @@ impl Posing<'_> {
             r.ear_left += 0.114 * beat;
             r.ear_right -= 0.094 * beat;
             r.head_rot += 0.03 * beat;
-            r.gape = r.gape.max(0.46 + 0.066 * beat);
+            r.gape = match variation {
+                MotionVariant::SniffTrail => {
+                    r.tail_0 += 0.45;
+                    r.tail_2 += 0.68 * (angle * 2.0).sin();
+                    0.0
+                }
+                MotionVariant::Gallop => {
+                    r.tail_0 -= 0.48;
+                    r.tail_1 -= 0.65;
+                    r.tail_2 -= 0.82;
+                    0.36
+                }
+                MotionVariant::Prance | MotionVariant::PlayBound => {
+                    r.tail_1 += 0.57 * (angle * 2.0).sin();
+                    r.tail_2 += 0.46 * (angle * 2.0 - 0.67).sin();
+                    0.88 + 0.11 * beat
+                }
+                _ => r.gape.max(0.46 + 0.066 * beat),
+            };
         }
         if action.is_held() {
             r.tail_0 += 0.4 * wag;
@@ -230,10 +254,6 @@ impl Posing<'_> {
         ) {
             r.head_y += if action == Climb { 0.062 } else { 0.047 };
             r.head_scale *= 0.894;
-        }
-        if action == PawTap {
-            r.front_near_py += 0.074 * r.fore_pad;
-            r.front_near_px += 0.025 * r.fore_pad;
         }
         if matches!(action, Loaf | Sleep) {
             r.head_y -= if action == Sleep { 0.028 } else { 0.058 };

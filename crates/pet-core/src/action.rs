@@ -162,6 +162,10 @@ pub struct OverlayMicroMotion {
     /// Transient rig controls. The wire frame already contains the projected geometry.
     #[serde(skip)]
     pub tracking: crate::TrackingPose,
+    #[serde(skip)]
+    pub variation: crate::MotionVariant,
+    #[serde(skip)]
+    pub from_variation: crate::MotionVariant,
     pub active: bool,
 }
 
@@ -204,13 +208,22 @@ impl MicroMotionScheduler {
         self.burst.is_some()
     }
 
+    pub(crate) fn can_gesture(&self) -> bool {
+        self.burst.is_some_and(|b| b.end_ms - b.start_ms >= 600)
+    }
+
     /// Start and end a rest gesture at the same neutral pose, even after a long sleep.
-    pub(crate) fn phase(&self, now_ms: u64) -> f32 {
+    pub(crate) fn phase(&self, now_ms: u64, gesture: bool) -> f32 {
         let Some(burst) = self.burst else { return 0.0 };
         let t = (now_ms.saturating_sub(burst.start_ms) as f32
             / (burst.end_ms - burst.start_ms) as f32)
             .min(1.0);
-        t * t * (3.0 - 2.0 * t)
+        // A whole gesture eases each of its own beats independently.
+        if gesture {
+            t
+        } else {
+            t * t * (3.0 - 2.0 * t)
+        }
     }
 
     pub fn stop(&mut self, now_ms: u64) -> Option<(u64, u64)> {
