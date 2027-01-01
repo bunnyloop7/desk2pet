@@ -228,6 +228,37 @@ fn open<S: NativeShell>(
     }
 }
 
+#[derive(Default)]
+struct FramePacer {
+    deadline: Option<Instant>,
+}
+
+impl FramePacer {
+    fn timeout(
+        &mut self,
+        start: Instant,
+        end: Instant,
+        animating: bool,
+        timeout: Option<Duration>,
+    ) -> Option<Duration> {
+        if !animating {
+            self.deadline = None;
+            return timeout;
+        }
+        // A late OS wake must not permanently shift the cadence. Discard
+        // long stalls instead of submitting a burst of catch-up frames.
+        let period = Duration::from_millis(pet_core::FRAME_MS);
+        let base = self
+            .deadline
+            .filter(|due| *due <= start && start.duration_since(*due) <= period / 4)
+            .unwrap_or(start);
+        let due = base + period;
+        self.deadline = Some(due);
+        let frame = due.saturating_duration_since(end).max(MIN_WAIT);
+        Some(timeout.map_or(frame, |wait| wait.min(frame)))
+    }
+}
+
 fn drive<S: NativeShell>(
     host: &mut DesktopHost<S>,
     started: Instant,
@@ -236,7 +267,9 @@ fn drive<S: NativeShell>(
     let mut wakes = 0;
     let mut menus = None;
     let mut countdown = None;
+    let mut pacer = FramePacer::default();
     loop {
+        let start = Instant::now();
         let now = clock(host.backend(), started);
         let tick = host.tick(now);
         wakes += 1;
@@ -278,6 +311,8 @@ fn drive<S: NativeShell>(
             check_in.into_iter().chain(refresh).min(),
             remaining,
         );
+        let animating = tick.visible && tick.next_wake_ms == Some(now.mono_ms + pet_core::FRAME_MS);
+        let timeout = pacer.timeout(start, Instant::now(), animating, timeout);
         host.backend_mut().wait(timeout);
     }
 }
@@ -433,4 +468,28 @@ pub fn smoke<S: NativeShell>(
     let report = result?;
     removed?;
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn late_frames_rejoin_the_clock_but_idle_input_and_stalls_reset_it() {
+        let mut pacer = FramePacer::default();
+        let base = Instant::now();
+        let ms = Duration::from_millis;
+        let mut next = |start, cost, active, cap| {
+            pacer.timeout(base + ms(start), base + ms(start + cost), active, cap)
+        };
+        assert_eq!(next(0, 4, true, Some(ms(12))), Some(ms(12)));
+        assert_eq!(next(18, 5, true, Some(ms(11))), Some(ms(9)));
+        assert_eq!(next(36, 4, true, Some(ms(3))), Some(ms(3)));
+        assert_eq!(next(41, 4, true, Some(ms(12))), Some(ms(12)));
+        assert_eq!(next(59, 4, false, None), None);
+        assert_eq!(next(60, 5, true, Some(ms(11))), Some(ms(11)));
+        assert_eq!(next(112, 4, true, Some(ms(12))), Some(ms(12)));
+        assert_eq!(next(129, 24, true, Some(ms(1))), Some(MIN_WAIT));
+        assert_eq!(next(160, 0, false, Some(ms(7000))), Some(ms(7000)));
+    }
 }

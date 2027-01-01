@@ -98,6 +98,7 @@ const BACKING_BUFFERED: usize = 2;
 const FLOATING_WINDOW_LEVEL: isize = 3;
 const BEHAVIOR_ALL_SPACES_STATIONARY_NO_FULLSCREEN: usize = 1 | (1 << 4) | (1 << 9);
 const ANIMATION_BEHAVIOR_NONE: isize = 2;
+const EVENT_APPKIT_DEFINED: usize = 13;
 const EVENT_APPLICATION_DEFINED: usize = 15;
 const EVENT_MASK_ANY: usize = usize::MAX;
 const VARIABLE_STATUS_ITEM_LENGTH: f64 = -1.0;
@@ -1575,8 +1576,15 @@ impl NativeShell for MacBackend {
                 if event.is_null() {
                     break;
                 }
+                // AppKit reports its own panel updates while we move. Dispatch
+                // those too, but keep the frame deadline unless input arrived.
+                let panel_update = timeout
+                    .is_some_and(|d| d <= Duration::from_millis(pet_core::FRAME_MS))
+                    && msg!(event, c"type"; usize) == EVENT_APPKIT_DEFINED;
                 msg!(app, c"sendEvent:", event => Id; ());
-                until = msg!(dates, c"distantPast"; Id);
+                if !panel_update {
+                    until = msg!(dates, c"distantPast"; Id);
+                }
             }
         }
     }
