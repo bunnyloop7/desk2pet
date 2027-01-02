@@ -12,7 +12,7 @@
 
 ### 같이 놀기
 
-- **친구 추가** — 트레이, 메뉴 막대 또는 펫의 우클릭 메뉴에서 **친구 추가**를 고르세요. 웹에서는 **친구**를 누르세요. 함께 나란히 앉거나 서로 바라보고 붙어서 잘 수 있습니다. 마지막에 추가한 친구부터 보낼 수 있고, 다시 켜면 대표 펫만 남습니다.
+- **친구 추가** — 트레이, 메뉴 막대 또는 펫의 우클릭 메뉴에서 **친구 추가**를 고르세요. 웹에서는 **친구**를 누르세요. 함께 나란히 앉거나 서로 바라보고 붙어서 잘 수 있습니다. 스스로 움직일 때는 친구가 앉을 자리를 피하고, 크기를 키우면 바닥에 앉은 친구들이 간격을 넓힙니다. 마지막에 추가한 친구부터 보낼 수 있고, 다시 켜면 대표 펫만 남습니다.
 - **매달리기와 밀기** — 활성 창의 아랫변 바로 안쪽에서 `Shift`를 약 0.6초간 누르면 펫이 매달려 옆으로 이동합니다. 왼쪽이나 오른쪽 변에서는 창을 미는 시늉을 합니다. 창은 그대로 있습니다. 펫이 들어갈 여유가 있는 창에서 시도하세요.
 - **자리 짚기** — 창 안에서 원하는 상자의 윗변을 가리키고 `Shift`를 약 0.6초간 누르세요. 펫이 그 높이에 잠시 앉습니다. 창을 움직이면 몸이 뒤따라 기울고, 입력을 시작하면 자리를 비웁니다.
 - **구경하기** — 가까운 Dock이나 작업 표시줄에 커서를 잠깐 멈춰 보세요. 웹 놀이터에서는 작업창의 물고기, 화분, 털실도 반응합니다. 데스크톱에서는 커서와 창의 위치를 사용합니다. 다른 앱의 화면이나 글자를 읽지 않습니다.
@@ -22,6 +22,8 @@
 - **크기 바꾸기** — 메뉴 막대나 트레이에서 **설정 → 크기**를 여세요. 손잡이를 끌거나 그 위에서 스크롤하면 64–320px 사이에서 바뀝니다. 처음 크기는 데스크톱 160px, 웹 85px입니다. 직접 정한 크기와 펫은 다시 열어도 유지됩니다.
 - **일에 집중하기** — **항상 클릭 통과**를 켜면 이번 실행 동안 펫을 눌러도 뒤의 창으로 클릭이 전달됩니다. 이때는 `Shift`로도 만질 수 없습니다.
 
+웹 놀이터에서 다른 탭으로 넘어가면 펫과 리플레이가 멈춥니다. 돌아오면 보던 곳부터 이어지고, 들고 있던 펫은 놓입니다.
+
 | 기본 단축키 | Windows | macOS |
 | --- | --- | --- |
 | 부르기 | `Ctrl+Alt+P` | `Ctrl+Option+P` |
@@ -29,7 +31,7 @@
 
 ### 개발 상태와 로컬 실행
 
-`work/v0.1.0`에서 개발 중입니다. 계정, 광고, 사용 통계가 없습니다. 쉬는 동안에는 같은 그림을 다시 그리지 않습니다. 앱과 화면 합성기의 1시간 평균 사용량 목표는 CPU 한 코어의 5% 이하입니다. Windows 실기기 검증과 장시간 측정은 남아 있습니다. 여러 마리 동시 표시와 모바일은 [후속 계획](docs/DESIGN.md)입니다.
+`work/v0.1.0`에서 개발 중입니다. 계정, 광고, 사용 통계가 없습니다. 쉬는 동안에는 같은 그림을 다시 그리지 않습니다. 앱과 화면 합성기의 1시간 평균 사용량 목표는 CPU 한 코어의 5% 이하입니다. Windows 실기기 검증과 장시간 측정은 남아 있습니다. 모바일 버전은 [후속 계획](docs/DESIGN.md)입니다.
 
 저장소 루트에서 실행하세요. 네이티브 확인은 임시 설정으로 실행한 뒤 자동 종료합니다. 로컬 개발용 ZIP은 `target/packages`에 생성됩니다. 웹 놀이터에는 Node.js 22.18 이상이 필요합니다.
 
@@ -51,7 +53,7 @@ Cats creep closer and reach out a paw. Dogs follow a scent and bow to invite pla
 
 ### Play and controls
 
-- **Add a friend** — Choose **Add a friend** in the tray, menu bar or a pet’s right-click menu. On the web, open **Friends**. Have them sit side by side, look at each other or nap together. You can remove the last friend you added. Only the main pet returns after a restart.
+- **Add a friend** — Choose **Add a friend** in the tray, menu bar or a pet’s right-click menu. On the web, open **Friends**. Have them sit side by side, look at each other or nap together. Roaming pets look for a free landing spot. When you increase their size, pets on the floor spread out to make room. You can remove the last friend you added. Only the main pet returns after a restart.
 - **Hang or push** — Hold `Shift` for about 0.6 seconds just inside the bottom edge of the active window. Your pet swings along the underside. Try the left or right edge to see it pretend to push. The window stays put. Leave enough space outside the edge for your pet.
 - **Point out a seat** — Aim at the top of a box inside a window and hold `Shift` still for about 0.6 seconds. Your pet sits there briefly, leans when the window moves and steps aside when you type.
 - **Explore** — Pause over the nearby Dock or taskbar. In the web playground, try the fish, plant and yarn in the Workspace window. The desktop app uses pointer and window positions. It does not read the contents of other apps.
@@ -61,6 +63,8 @@ Cats creep closer and reach out a paw. Dogs follow a scent and bow to invite pla
 - **Resize** — Open **Settings → Size** from the tray or menu bar. Drag or scroll over the slider to choose 64–320 px. New pets start at 160 px on desktop and 85 px on the web. Your choice of pet and size persists.
 - **Focus** — Turn on **Always click through** to send clicks to the window behind the pet until you turn it off or quit. This also disables `Shift` interactions.
 
+Switching tabs pauses the playground and replay. When you return, playback continues where you left off and any pet you were holding is released.
+
 | Default shortcuts | Windows | macOS |
 | --- | --- | --- |
 | Call | `Ctrl+Alt+P` | `Ctrl+Option+P` |
@@ -68,7 +72,7 @@ Cats creep closer and reach out a paw. Dogs follow a scent and bow to invite pla
 
 ### Development and local builds
 
-Work is in progress on `work/v0.1.0`. No accounts, ads or telemetry. The app skips identical frames at rest. The one-hour CPU target is at most 5% of one core including the compositor. Windows hardware and long-duration measurements are pending. Multiple simultaneous pets and mobile versions are on the [roadmap](docs/DESIGN.md) (Korean).
+Work is in progress on `work/v0.1.0`. No accounts, ads or telemetry. The app skips identical frames at rest. The one-hour CPU target is at most 5% of one core including the compositor. Windows hardware and long-duration measurements are pending. Mobile versions are on the [roadmap](docs/DESIGN.md) (Korean).
 
 Run these commands from the repository root. The native smoke check uses temporary settings and exits automatically. The local development ZIP goes to `target/packages`. The web playground requires Node.js 22.18 or later.
 
