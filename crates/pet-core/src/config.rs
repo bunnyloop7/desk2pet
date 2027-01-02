@@ -50,6 +50,9 @@ pub enum PetSpecies {
     Cat,
     Dog,
     Rabbit,
+    Fox,
+    Bear,
+    Hamster,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -73,6 +76,15 @@ impl BodyProfile {
             (PetSpecies::Rabbit, Walk) => 75.0,
             (PetSpecies::Rabbit, Run) => 120.0,
             (PetSpecies::Rabbit, Stalk) => 48.0,
+            (PetSpecies::Fox, Walk) => 78.0,
+            (PetSpecies::Fox, Run) => 126.0,
+            (PetSpecies::Fox, Stalk) => 50.0,
+            (PetSpecies::Bear, Walk) => 66.0,
+            (PetSpecies::Bear, Run) => 104.0,
+            (PetSpecies::Bear, Stalk) => 46.0,
+            (PetSpecies::Hamster, Walk) => 54.0,
+            (PetSpecies::Hamster, Run) => 92.0,
+            (PetSpecies::Hamster, Stalk) => 42.0,
             _ => REFERENCE_STRIDE_PX,
         };
         self.stride_px * (distance / REFERENCE_STRIDE_PX)
@@ -85,6 +97,9 @@ impl PetSpecies {
             Self::Cat => (1.6, 0.85, &[GrabZone::Tail]),
             Self::Dog => (1.1, 0.25, &[GrabZone::Tail, GrabZone::Scruff]),
             Self::Rabbit => (1.2, 0.55, &[GrabZone::Tail, GrabZone::Scruff]),
+            Self::Fox => (1.38, 0.58, &[GrabZone::Tail]),
+            Self::Bear => (1.15, 0.42, &[GrabZone::Tail, GrabZone::Scruff]),
+            Self::Hamster => (1.24, 0.62, &[GrabZone::Tail, GrabZone::Scruff]),
         };
         BodyProfile {
             species: self,

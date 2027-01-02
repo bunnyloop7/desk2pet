@@ -4,7 +4,7 @@ use crate::store::{MAX_SLIDER_SIZE, MIN_SLIDER_SIZE};
 
 const WIDTH: f64 = 460.0;
 const FIRST_PET: isize = 500;
-const GALLERY: f64 = 54.0;
+const GALLERY: f64 = 104.0;
 const HEIGHT: f64 = 494.0 + GALLERY;
 
 fn rect(x: f64, top: f64, width: f64, height: f64) -> CgRect {
@@ -123,8 +123,11 @@ unsafe fn gallery(view: Id, target: Id, form: &SettingsForm) {
         let button = msg!(class(c"NSButton"), c"buttonWithImage:target:action:", icon => Id,
             target => Id, sel_registerName(c"selectPet:".as_ptr()) => Sel; Id);
         msg!(icon, c"release"; ());
-        let x = 26.0 + i as f64 * 45.0 + (i / 3) as f64 * 4.0;
-        msg!(button, c"setFrame:", rect(x, 109.0, 40.0, 44.0) => CgRect; ());
+        let col = i % 9;
+        let row = i / 9;
+        let x = 26.0 + col as f64 * 45.0 + (col / 3) as f64 * 4.0;
+        let y = 109.0 + row as f64 * 49.0;
+        msg!(button, c"setFrame:", rect(x, y, 40.0, 44.0) => CgRect; ());
         msg!(button, c"setBordered:", false => bool; ());
         msg!(button, c"setWantsLayer:", true => bool; ());
         let layer = msg!(button, c"layer"; Id);

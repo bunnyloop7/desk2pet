@@ -16,6 +16,9 @@ impl Posing<'_> {
         match self.design.species() {
             PetSpecies::Dog => self.dog(r, action, phase, variation),
             PetSpecies::Rabbit => self.rabbit(r, action),
+            PetSpecies::Fox => self.fox(r, action, phase),
+            PetSpecies::Bear => self.bear(r, action, phase),
+            PetSpecies::Hamster => self.hamster(r, action, phase),
             PetSpecies::Cat => {
                 if matches!(
                     action,
@@ -285,6 +288,303 @@ impl Posing<'_> {
                 r.head_y += 0.054;
                 r.head_rot = -0.23;
                 r.ear_flat += 0.26;
+                r.fore_pad = 0.0;
+            }
+            _ => {}
+        }
+    }
+
+    fn fox(&self, r: &mut Rig, action: ActionKind, phase: f32) {
+        use ActionKind::*;
+        let fennec = self.design == PetLook::Fennec;
+        let red_panda = self.design == PetLook::RedPanda;
+        let wave = (TAU * phase).sin();
+        if action.is_stride_locked() || matches!(action, Stand | Land | Startle) {
+            r.torso_sx *= if red_panda {
+                1.08
+            } else if fennec {
+                0.86
+            } else {
+                0.94
+            };
+            r.torso_sy *= if red_panda { 1.06 } else { 1.02 };
+            r.torso_y += if fennec {
+                0.022
+            } else if red_panda {
+                0.015
+            } else {
+                -0.018
+            };
+            r.head_x += if red_panda { 0.022 } else { 0.042 };
+            r.head_y += if fennec {
+                0.028
+            } else if red_panda {
+                0.008
+            } else {
+                -0.022
+            };
+            r.head_scale *= if fennec {
+                0.90
+            } else if red_panda {
+                1.02
+            } else {
+                0.93
+            };
+            r.tail_x -= 0.02;
+            r.tail_y -= 0.02;
+            r.tail_0 = -2.25 + 0.14 * wave;
+            r.tail_1 = -1.78 + 0.22 * wave;
+            r.tail_2 = -1.35 + 0.30 * wave;
+        } else if matches!(action, Sit | LookAt | PawTap | DangleLegs) {
+            r.torso_sx *= if red_panda {
+                1.12
+            } else if fennec {
+                0.90
+            } else {
+                0.98
+            };
+            r.torso_sy *= 1.14;
+            r.torso_y -= if fennec { -0.012 } else { 0.025 };
+            r.head_y += if fennec { 0.024 } else { -0.028 };
+            r.head_scale *= if fennec {
+                0.92
+            } else if red_panda {
+                1.04
+            } else {
+                0.94
+            };
+            r.tail_1 += 0.24 * wave;
+            r.tail_2 += 0.36 * wave;
+        }
+        if matches!(action, Loaf | Sleep) {
+            r.head_y -= 0.018;
+            r.ear_flat += 0.24;
+            r.tail_x -= 0.015;
+        }
+        if matches!(
+            action,
+            GrabStart | HoldScruff | HoldArmpits | HoldBelly | HoldBottom | Squirm | Hang | Climb
+        ) {
+            r.head_scale *= if fennec { 0.84 } else { 0.90 };
+            r.head_y += 0.022;
+        }
+        if action == HoldBottom {
+            r.head_rot -= 0.08;
+            r.tail_2 += 0.42 * wave;
+        }
+    }
+
+    fn bear(&self, r: &mut Rig, action: ActionKind, phase: f32) {
+        use ActionKind::*;
+        let panda = self.design == PetLook::Panda;
+        let polar = self.design == PetLook::Polar;
+        let wave = (TAU * phase).sin();
+        if action.is_stride_locked() || matches!(action, Stand | Land | Startle) {
+            r.torso_sx *= if panda {
+                1.10
+            } else if polar {
+                1.04
+            } else {
+                1.08
+            };
+            r.torso_sy *= if polar { 1.10 } else { 0.98 };
+            r.torso_y += if panda {
+                -0.008
+            } else if polar {
+                -0.016
+            } else {
+                -0.004
+            };
+            r.head_x += if polar { 0.044 } else { 0.012 };
+            r.head_y += if polar {
+                -0.038
+            } else if panda {
+                -0.028
+            } else {
+                -0.020
+            };
+            r.head_scale *= if panda {
+                1.02
+            } else if polar {
+                0.95
+            } else {
+                1.00
+            };
+            r.front_near_hx += 0.022;
+            r.front_far_hx += 0.022;
+            r.back_near_hx -= 0.018;
+            r.back_far_hx -= 0.018;
+        } else if matches!(action, Sit | LookAt | PawTap | DangleLegs) {
+            r.torso_sx *= if panda {
+                1.24
+            } else if polar {
+                1.10
+            } else {
+                1.18
+            };
+            r.torso_sy *= if polar { 1.16 } else { 1.06 };
+            r.torso_y += if panda { 0.006 } else { -0.018 };
+            r.head_y += if panda {
+                -0.010
+            } else if polar {
+                -0.042
+            } else {
+                -0.024
+            };
+            r.head_scale *= if panda {
+                1.08
+            } else if polar {
+                0.96
+            } else {
+                1.03
+            };
+            r.front_near_px -= 0.042;
+            r.back_near_px -= 0.055;
+        }
+        if matches!(action, Sleep | Loaf) {
+            r.torso_sx *= 1.12;
+            r.head_y -= 0.022;
+        }
+        if matches!(
+            action,
+            GrabStart | HoldScruff | HoldArmpits | HoldBelly | HoldBottom | Squirm | Hang | Climb
+        ) {
+            r.head_scale *= 0.92;
+            r.head_y += 0.018;
+        }
+        match action {
+            HoldBelly => {
+                r.front_near_py -= 0.05 + 0.035 * wave;
+                r.front_far_py -= 0.05 - 0.035 * wave;
+            }
+            HoldBottom => {
+                r.front_near_px -= 0.03;
+                r.front_near_py -= 0.05;
+                r.front_far_px += 0.03;
+                r.front_far_py -= 0.05;
+                r.head_rot += 0.06 * wave;
+            }
+            _ => {}
+        }
+    }
+
+    fn hamster(&self, r: &mut Rig, action: ActionKind, phase: f32) {
+        use ActionKind::*;
+        let capy = self.design == PetLook::Capybara;
+        let pearl = self.design == PetLook::Pearl;
+        let wave = (TAU * phase).sin();
+        r.gape = 0.0;
+        if capy {
+            r.eye_open = (r.eye_open * 0.62).min(0.66);
+        }
+        if action.is_stride_locked() || matches!(action, Stand | Land | Startle) {
+            r.torso_sx *= if capy {
+                1.05
+            } else if pearl {
+                1.09
+            } else {
+                1.07
+            };
+            r.torso_sy *= if capy {
+                1.10
+            } else if pearl {
+                0.85
+            } else {
+                0.91
+            };
+            r.torso_y += if capy {
+                0.014
+            } else if pearl {
+                0.032
+            } else {
+                0.024
+            };
+            r.head_x += if capy {
+                0.034
+            } else if pearl {
+                -0.024
+            } else {
+                -0.008
+            };
+            r.head_y += if capy {
+                0.012
+            } else if pearl {
+                0.054
+            } else {
+                0.040
+            };
+            r.head_scale *= if capy {
+                0.92
+            } else if pearl {
+                0.90
+            } else {
+                0.98
+            };
+            r.front_near_hy += if capy { 0.024 } else { 0.036 };
+            r.front_far_hy += if capy { 0.024 } else { 0.036 };
+            r.back_near_hy += if capy { 0.024 } else { 0.036 };
+            r.back_far_hy += if capy { 0.024 } else { 0.036 };
+        } else if matches!(action, Sit | LookAt | PawTap | DangleLegs) {
+            r.torso_sx *= if capy {
+                1.18
+            } else if pearl {
+                1.28
+            } else {
+                1.20
+            };
+            r.torso_sy *= if capy {
+                1.12
+            } else if pearl {
+                0.92
+            } else {
+                0.98
+            };
+            r.torso_y += if capy {
+                0.015
+            } else if pearl {
+                0.045
+            } else {
+                0.030
+            };
+            r.head_y += if capy {
+                0.012
+            } else if pearl {
+                0.072
+            } else {
+                0.048
+            };
+            r.head_scale *= if capy {
+                0.95
+            } else if pearl {
+                0.94
+            } else {
+                1.02
+            };
+            r.front_near_px -= 0.04;
+            r.back_near_px -= 0.05;
+        }
+        if matches!(action, Sleep | Loaf) {
+            r.torso_sx *= 1.14;
+            r.torso_y += 0.026;
+            r.head_y += if capy { 0.010 } else { 0.028 };
+        }
+        if matches!(
+            action,
+            GrabStart | HoldScruff | HoldArmpits | HoldBelly | HoldBottom | Squirm | Hang | Climb
+        ) {
+            r.head_scale *= if capy { 0.86 } else { 0.90 };
+            r.head_y += 0.034;
+        }
+        match action {
+            HoldBelly => {
+                r.torso_sx *= 1.12;
+                r.torso_sy *= 0.88;
+                r.front_near_py -= 0.05 + 0.025 * wave;
+                r.back_near_py -= 0.05 - 0.025 * wave;
+            }
+            HoldBottom => {
+                r.head_y += 0.042;
+                r.head_rot = -0.14;
                 r.fore_pad = 0.0;
             }
             _ => {}

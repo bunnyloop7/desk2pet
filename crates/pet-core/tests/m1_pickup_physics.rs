@@ -6,10 +6,13 @@ use pet_core::{
     HoldPhysics, PetConfig, PetSpecies, Point, Rect, Rng64, ShellRequest, TrackedWindowEvent,
 };
 
-const SPECIES: [(PetSpecies, f32); 3] = [
+const SPECIES: [(PetSpecies, f32); 6] = [
     (PetSpecies::Cat, 1.6),
     (PetSpecies::Dog, 1.1),
     (PetSpecies::Rabbit, 1.2),
+    (PetSpecies::Fox, 1.38),
+    (PetSpecies::Bear, 1.15),
+    (PetSpecies::Hamster, 1.24),
 ];
 const ZONES: [GrabZone; 5] = [
     GrabZone::Scruff,
@@ -30,6 +33,15 @@ fn profiles_match_species_traits() {
     assert_eq!(dog.ungrabbable, [GrabZone::Tail, GrabZone::Scruff]);
     let rabbit = PetSpecies::Rabbit.body_profile(240.0);
     assert_eq!((rabbit.max_stretch, rabbit.sag), (1.2, 0.55));
+    let fox = PetSpecies::Fox.body_profile(240.0);
+    assert_eq!((fox.max_stretch, fox.sag), (1.38, 0.58));
+    assert_eq!(fox.ungrabbable, [GrabZone::Tail]);
+    let bear = PetSpecies::Bear.body_profile(240.0);
+    assert_eq!((bear.max_stretch, bear.sag), (1.15, 0.42));
+    assert_eq!(bear.ungrabbable, [GrabZone::Tail, GrabZone::Scruff]);
+    let hamster = PetSpecies::Hamster.body_profile(240.0);
+    assert_eq!((hamster.max_stretch, hamster.sag), (1.24, 0.62));
+    assert_eq!(hamster.ungrabbable, [GrabZone::Tail, GrabZone::Scruff]);
 }
 
 #[test]
@@ -188,7 +200,9 @@ fn every_zone_offers_a_24px_target() {
             for (species, _) in SPECIES {
                 let profile = species.body_profile(size);
                 for zone in ZONES {
-                    if zone == GrabZone::Scruff && species != PetSpecies::Cat {
+                    if zone == GrabZone::Scruff
+                        && !matches!(species, PetSpecies::Cat | PetSpecies::Fox)
+                    {
                         continue;
                     }
                     // Every lift must fit in the real input window. The tail
@@ -238,7 +252,12 @@ fn ambiguous_hits_resolve_to_bottom_and_blocked_zones_redirect() {
         hit_test_grab_zone(Point::new(20.0, 40.0), 240.0, Facing::Left, &cat),
         GrabZone::Scruff
     );
-    for species in [PetSpecies::Dog, PetSpecies::Rabbit] {
+    for species in [
+        PetSpecies::Dog,
+        PetSpecies::Rabbit,
+        PetSpecies::Bear,
+        PetSpecies::Hamster,
+    ] {
         let profile = species.body_profile(240.0);
         assert_eq!(
             hit_test_grab_zone(scruff, 240.0, Facing::Right, &profile),
@@ -271,7 +290,7 @@ fn hold_milestones() {
 
 #[test]
 fn tail_grab_never_lifts() {
-    for species in [PetSpecies::Cat, PetSpecies::Dog, PetSpecies::Rabbit] {
+    for (species, _) in SPECIES {
         let mut sim = Sim::new(
             1,
             PetConfig {
@@ -511,7 +530,12 @@ fn lifting_during_a_turn_uses_the_side_that_was_pressed() {
 
 #[test]
 fn changing_species_drops_the_previous_grip_without_a_throw() {
-    for species in [PetSpecies::Dog, PetSpecies::Rabbit] {
+    for species in [
+        PetSpecies::Dog,
+        PetSpecies::Rabbit,
+        PetSpecies::Bear,
+        PetSpecies::Hamster,
+    ] {
         let mut sim = Sim::new(42, PetConfig::default());
         sim.grab(GrabZone::Scruff);
         sim.run(200);

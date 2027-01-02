@@ -47,7 +47,95 @@ impl Posing<'_> {
             PetSpecies::Cat => self.cat_gait(r, action, phase, variation),
             PetSpecies::Dog => self.dog_gait(r, action, phase, variation),
             PetSpecies::Rabbit => self.rabbit_gait(r, action, phase, variation),
+            PetSpecies::Fox => self.cat_gait(r, action, phase, variation),
+            PetSpecies::Bear => self.dog_gait(r, action, phase, variation),
+            PetSpecies::Hamster => self.hamster_gait(r, action, phase, variation),
         }
+    }
+
+    fn hamster_gait(&self, r: &mut Rig, action: ActionKind, phase: f32, variation: MotionVariant) {
+        use MotionVariant::*;
+        let run = action == ActionKind::Run;
+        let stride = variation.stride(self.profile, action) / self.size;
+        let a = TAU * phase;
+        let (stance, lift) = match variation {
+            ShortHop => (0.46, 0.095),
+            SniffTrail => (0.64, 0.044),
+            Scamper => (0.42, 0.092),
+            Dash => (0.40, 0.082),
+            _ if run => (0.46, 0.072),
+            _ => (0.56, 0.054),
+        };
+        let cycle = StepCycle {
+            phase,
+            stride,
+            stance,
+        };
+        let front = 0.61;
+        let rear = 0.37;
+        (r.front_near_px, r.front_near_py) = cycle.paw(0.0, front, lift, 0.014);
+        (r.front_far_px, r.front_far_py) = cycle.paw(0.50, front - 0.022, lift, 0.014);
+        (r.back_near_px, r.back_near_py) = cycle.paw(0.50, rear, lift * 0.88, -0.012);
+        (r.back_far_px, r.back_far_py) = cycle.paw(0.0, rear - 0.022, lift * 0.88, -0.012);
+        let bounce = if variation == ShortHop {
+            0.032
+        } else if run {
+            0.020
+        } else {
+            0.013
+        };
+        let bob = bounce * (2.0 * a).cos();
+        r.torso_y += bob;
+        r.torso_rot += 0.036 * a.sin();
+        r.head_y += bob * 0.85;
+        match variation {
+            ShortHop => {
+                let hop = 0.5 + 0.5 * (2.0 * a).sin();
+                r.torso_y -= 0.068 * hop;
+                r.head_y -= 0.075 * hop;
+                r.head_rot -= 0.14 * hop;
+                r.torso_rot -= 0.15 * hop;
+                r.ear_left += 0.28 * hop;
+                r.ear_right -= 0.28 * hop;
+            }
+            SniffTrail => {
+                r.head_x += 0.042;
+                r.head_y += 0.066;
+                r.head_rot += 0.34;
+                r.torso_rot += 0.16;
+                r.nose_lift = 0.016 * (3.0 * a).sin().abs();
+            }
+            Scamper => {
+                let perk = 0.5 + 0.5 * (2.0 * a).cos();
+                r.torso_y -= 0.046 * perk;
+                r.head_y -= 0.056 * perk;
+                r.head_x -= 0.032;
+                r.head_rot -= 0.18;
+                r.torso_sx *= 1.06;
+                r.ear_left += 0.35 * a.sin();
+                r.ear_right -= 0.35 * a.sin();
+            }
+            Dash => {
+                r.torso_sy += 0.14;
+                r.torso_sx *= 0.84;
+                r.torso_y += 0.018;
+                r.head_x += 0.042;
+                r.head_y += 0.036;
+                r.head_rot += 0.22;
+                r.ear_flat += 0.75;
+            }
+            _ => {}
+        }
+        r.head_rot += 0.032 * (a - 0.4).sin();
+        r.ear_left += 0.14 * a.sin();
+        r.ear_right -= 0.14 * a.sin();
+        let shoulder = r.torso_y + 0.048;
+        let hip = r.torso_y + 0.046;
+        let swing = 0.018 * a.cos();
+        (r.front_near_hx, r.front_near_hy) = (0.56 + swing, shoulder);
+        (r.front_far_hx, r.front_far_hy) = (0.54 - swing, shoulder);
+        (r.back_near_hx, r.back_near_hy) = (0.34 - swing, hip);
+        (r.back_far_hx, r.back_far_hy) = (0.32 + swing, hip);
     }
 
     fn cat_gait(&self, r: &mut Rig, action: ActionKind, phase: f32, variation: MotionVariant) {
@@ -222,8 +310,13 @@ impl Posing<'_> {
         let clearance = if short { 0.046 } else { 0.024 };
         let bob = match variation {
             SniffTrail => {
+                let dip = if self.design.species() == PetSpecies::Bear {
+                    0.155
+                } else {
+                    0.214
+                };
                 r.head_x += 0.037 + 0.014 * a.sin();
-                r.head_y += 0.214 + 0.021 * beat.cos() - clearance;
+                r.head_y += dip + 0.021 * beat.cos() - clearance;
                 r.head_rot += 0.448 + 0.068 * (beat - 0.52).sin();
                 r.yaw += 0.20 * (a - 0.5).sin();
                 r.torso_rot += 0.234;

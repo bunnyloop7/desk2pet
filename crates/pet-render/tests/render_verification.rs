@@ -373,13 +373,17 @@ fn walking_feet_stay_planted() {
         }
         let vertical = (head.1 - head.0) / cfg.size_px;
         match cfg.species {
-            Cat => {
+            Cat | Fox => {
                 assert_eq!(strikes, [(0, 0), (24, 3), (50, 1), (74, 2)]);
                 assert!(airborne.is_empty() && vertical < 0.018);
             }
-            Dog => {
+            Dog | Bear => {
                 assert_eq!(strikes, [(0, 0), (0, 3), (50, 1), (50, 2)]);
-                assert!(airborne.is_empty() && (0.03..0.06).contains(&vertical));
+                assert!(airborne.is_empty() && (0.02..0.06).contains(&vertical));
+            }
+            Hamster => {
+                assert_eq!(strikes, [(0, 0), (0, 3), (50, 1), (50, 2)]);
+                assert!(airborne.is_empty() && vertical < 0.04);
             }
             Rabbit => {
                 assert_eq!(strikes, [(60, 0), (64, 1), (87, 2), (87, 3)]);

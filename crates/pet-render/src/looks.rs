@@ -16,10 +16,19 @@ pub enum PetLook {
     Snow,
     Lop,
     Dutch,
+    RedFox,
+    Fennec,
+    RedPanda,
+    Panda,
+    Teddy,
+    Polar,
+    Golden,
+    Pearl,
+    Capybara,
 }
 
 impl PetLook {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 18] = [
         Self::Ink,
         Self::Ginger,
         Self::Calico,
@@ -29,6 +38,15 @@ impl PetLook {
         Self::Snow,
         Self::Lop,
         Self::Dutch,
+        Self::RedFox,
+        Self::Fennec,
+        Self::RedPanda,
+        Self::Panda,
+        Self::Teddy,
+        Self::Polar,
+        Self::Golden,
+        Self::Pearl,
+        Self::Capybara,
     ];
 
     pub const fn species(self) -> PetSpecies {
@@ -36,6 +54,9 @@ impl PetLook {
             Self::Ink | Self::Ginger | Self::Calico => PetSpecies::Cat,
             Self::Beagle | Self::Corgi | Self::Dachshund => PetSpecies::Dog,
             Self::Snow | Self::Lop | Self::Dutch => PetSpecies::Rabbit,
+            Self::RedFox | Self::Fennec | Self::RedPanda => PetSpecies::Fox,
+            Self::Panda | Self::Teddy | Self::Polar => PetSpecies::Bear,
+            Self::Golden | Self::Pearl | Self::Capybara => PetSpecies::Hamster,
         }
     }
 
@@ -46,6 +67,9 @@ impl PetLook {
                 PetSpecies::Cat => Self::Ink,
                 PetSpecies::Dog => Self::Beagle,
                 PetSpecies::Rabbit => Self::Snow,
+                PetSpecies::Fox => Self::RedFox,
+                PetSpecies::Bear => Self::Panda,
+                PetSpecies::Hamster => Self::Golden,
             })
     }
 
@@ -61,6 +85,15 @@ impl PetLook {
             Snow => (0xf5e7dc, 0xf4ab9e, 0xbd9392, 0xffe5d1),
             Lop => (0xd5a282, 0xffe8d7, 0x82504a, 0xfff3df),
             Dutch => (0x62637b, 0xfff6e6, 0x363649, 0xffedd9),
+            RedFox => (0xe57034, 0xfff2dc, 0x442a26, 0xffefc6),
+            Fennec => (0xf0cba1, 0xfff7ea, 0x8b6046, 0xfff4dd),
+            RedPanda => (0xc85532, 0xfff1dc, 0x362426, 0xffecd0),
+            Panda => (0xf8f4ec, 0x2d2b35, 0x26242e, 0xfff5e4),
+            Teddy => (0xb9784a, 0xfae3c2, 0x5d3826, 0xfff2dc),
+            Polar => (0xf0f4fa, 0xd8e5f4, 0x6b7c92, 0xfff7ec),
+            Golden => (0xe6a35a, 0xfff5e3, 0x86502c, 0xfff4df),
+            Pearl => (0xf5f0ea, 0xb7b1be, 0x666170, 0xfff7eb),
+            Capybara => (0xa77452, 0xd8b18c, 0x4a3123, 0xfff0da),
         };
         Palette {
             body: Color::rgb(body),

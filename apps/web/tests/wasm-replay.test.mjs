@@ -137,7 +137,7 @@ test('all pet portraits are distinct, persistent on reset and replayable through
     other.free();
     return JSON.stringify(portrait.parts);
   });
-  assert.equal(new Set(portraits).size, 9);
+  assert.equal(new Set(portraits).size, PET_LOOKS.length);
   assert.equal(portraits[0], JSON.stringify(original.parts));
   assert.throws(() => engine.updateConfig({ ...config, look: 'missing' }), /config rejected/);
   engine.reset(SEED);
@@ -152,7 +152,7 @@ test('all pet portraits are distinct, persistent on reset and replayable through
     return engine.step(next).frame;
   });
   const replay = new ReplaySession(recorder.finish());
-  for (const index of [8, 4, 0, 1, 2, 3, 4, 5, 6, 7, 8]) {
+  for (const index of [PET_LOOKS.length - 1, 9, 4, 0, 1, 2, 10, 14, 17]) {
     assert.deepEqual(replay.seek(index).frame, frames[index]);
   }
   engine.free();

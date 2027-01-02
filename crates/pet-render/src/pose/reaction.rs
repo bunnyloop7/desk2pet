@@ -5,7 +5,7 @@ impl Posing<'_> {
         let lift = pulse(phase, 0.0, 0.38, 0.93);
         let land = smoothstep(((phase - 0.54) / 0.46).clamp(0.0, 1.0));
         match self.design.species() {
-            PetSpecies::Cat => {
+            PetSpecies::Cat | PetSpecies::Fox => {
                 r.torso_sy += 0.32 * lift;
                 r.torso_sx -= 0.13 * lift;
                 r.front_near_px += 0.099 * lift;
@@ -19,7 +19,7 @@ impl Posing<'_> {
                 r.tail_1 -= 0.49 * lift - 0.32 * land;
                 r.ear_flat += 0.35 * lift;
             }
-            PetSpecies::Dog => {
+            PetSpecies::Dog | PetSpecies::Bear => {
                 r.front_near_px -= 0.177 * lift - 0.064 * land;
                 r.front_near_py -= 0.080 * lift;
                 r.front_far_px += 0.084 * lift;
@@ -31,7 +31,7 @@ impl Posing<'_> {
                 r.head_rot -= 0.096 * lift;
                 r.tail_2 += 0.61 * (phase * TAU).sin();
             }
-            PetSpecies::Rabbit => {
+            PetSpecies::Rabbit | PetSpecies::Hamster => {
                 let stretch = pulse(phase, 0.07, 0.47, 0.88);
                 let gather = pulse(phase, 0.46, 0.87, 1.0);
                 r.torso_sy += 0.33 * stretch;
@@ -60,7 +60,7 @@ impl Posing<'_> {
         let bump = (PI * phase).sin().max(0.0);
         let mut bow = standing();
         match self.design.species() {
-            PetSpecies::Cat => {
+            PetSpecies::Cat | PetSpecies::Fox => {
                 bow.torso(0.43, 0.68, FRAC_PI_2 + 0.45, 0.82, 1.4);
                 bow.head(0.642, 0.70, -0.12);
                 bow.front_near(0.62, 0.78, 0.91, 0.919);
@@ -69,7 +69,7 @@ impl Posing<'_> {
                 bow.back_far(0.35, 0.66, 0.39, 0.92);
                 bow.tail(0.22, 0.54, -2.0, -1.6, -1.1);
             }
-            PetSpecies::Dog => {
+            PetSpecies::Dog | PetSpecies::Bear => {
                 bow.torso(0.455, 0.713, FRAC_PI_2 - 0.27, 0.92, 1.49);
                 bow.head(0.62, 0.433, -0.316);
                 bow.front_near(0.57, 0.692, 0.646, GROUND);
@@ -80,7 +80,7 @@ impl Posing<'_> {
                 bow.ear_left += 0.36;
                 bow.ear_right -= 0.32;
             }
-            PetSpecies::Rabbit => {
+            PetSpecies::Rabbit | PetSpecies::Hamster => {
                 bow.torso(0.421, 0.779, FRAC_PI_2, 0.893, 1.49);
                 bow.head(0.649, 0.649, 0.082);
                 bow.front_near(0.61, 0.801, 0.826, GROUND);
@@ -105,7 +105,7 @@ impl Posing<'_> {
         let mut r = sitting();
         let pitch = self.step.overlay.tracking.head.y;
         match self.design.species() {
-            PetSpecies::Cat => {
+            PetSpecies::Cat | PetSpecies::Fox => {
                 let windup = pulse(phase, 0.0, 0.18, 0.38);
                 let strike = pulse(phase, 0.12, 0.394, 0.90);
                 let lift = 0.42 * pulse(phase, 0.075, 0.344, 0.93)
@@ -127,7 +127,7 @@ impl Posing<'_> {
                 r.fore_pad = strike;
                 (r.yaw, r.wide) = (0.4 + 0.27 * strike, 0.65 * windup + 0.28 * strike);
             }
-            PetSpecies::Dog => {
+            PetSpecies::Dog | PetSpecies::Bear => {
                 // Offer a paw, then rock it to the side before lowering it.
                 let lift = pulse(phase, 0.025, 0.38, 0.98);
                 let wave = (TAU * 2.0 * phase).sin() * lift;
@@ -142,7 +142,7 @@ impl Posing<'_> {
                 r.fore_pad = lift;
                 r.wide = lift * 0.54;
             }
-            PetSpecies::Rabbit => {
+            PetSpecies::Rabbit | PetSpecies::Hamster => {
                 let up = pulse(phase, 0.0, 0.4, 0.92);
                 let tap = pulse(phase, 0.11, 0.31, 0.57);
                 let second = pulse(phase, 0.27, 0.53, 0.78);

@@ -14,7 +14,17 @@ impl Painter<'_> {
         let c = self.colors;
         let far = matches!(kind, PartKind::BackLegFar | PartKind::FrontLegFar);
         let fill = if far {
-            c.body.mix(c.outline, 0.35 + 0.073 * travel - 0.24 * pads)
+            if self.design == PetLook::Panda {
+                c.accent.mix(c.outline, 0.25)
+            } else if self.design == PetLook::RedPanda {
+                c.outline.mix(c.body, 0.15)
+            } else {
+                c.body.mix(c.outline, 0.35 + 0.073 * travel - 0.24 * pads)
+            }
+        } else if self.design == PetLook::Panda {
+            c.accent
+        } else if self.design == PetLook::RedPanda {
+            c.outline
         } else if self.design == PetLook::Ink {
             c.body.mix(c.accent, 0.135 * pads)
         } else {
@@ -30,12 +40,27 @@ impl Painter<'_> {
         let (r, w) = match self.design.species() {
             PetSpecies::Rabbit if back => (b.paw_radius * 1.07, b.leg_radius * 1.45),
             PetSpecies::Dog => (b.paw_radius * 1.023, b.leg_radius * 1.04),
+            PetSpecies::Fox => (b.paw_radius * 0.94, b.leg_radius * 0.96),
+            PetSpecies::Bear => (b.paw_radius * 1.02, b.leg_radius * 1.16),
+            PetSpecies::Hamster => (b.paw_radius * 0.90, b.leg_radius * 0.95),
             _ => (b.paw_radius, b.leg_radius * if back { 1.14 } else { 1.06 }),
         };
         let sock = if self.design == PetLook::Ink {
             fill.mix(c.accent, 0.070 * travel)
-        } else if matches!(self.design, PetLook::Calico | PetLook::Snow) {
+        } else if self.design == PetLook::RedFox {
+            c.outline.mix(c.body, if far { 0.25 } else { 0.06 })
+        } else if matches!(
+            self.design,
+            PetLook::Calico
+                | PetLook::Snow
+                | PetLook::Panda
+                | PetLook::Polar
+                | PetLook::RedPanda
+                | PetLook::Capybara
+        ) {
             fill
+        } else if matches!(self.design, PetLook::Golden | PetLook::Pearl) {
+            Color::rgb(0xf4b6b0).mix(fill, if far { 0.35 } else { 0.12 })
         } else {
             c.accent.mix(c.body, if far { 0.20 } else { 0.02 })
         };
@@ -178,13 +203,38 @@ impl Painter<'_> {
                     style: Self::flat(c.outline),
                 });
             }
+        } else if self.design == PetLook::RedPanda {
+            for i in [3, 7, 11, 15] {
+                if i + 2 < contour.len() && i + 2 < band.len() {
+                    let stripe = vec![contour[i], contour[i + 2], band[i + 2], band[i]];
+                    shapes.push(ShapePrimitive::Polygon {
+                        points: stripe,
+                        style: Self::flat(c.outline),
+                    });
+                }
+            }
         }
-        let color = if matches!(self.design, PetLook::Beagle | PetLook::Corgi) {
-            let from = last * 2 / 3;
+        let color = if matches!(
+            self.design,
+            PetLook::Beagle | PetLook::Corgi | PetLook::RedFox
+        ) {
+            let from = if self.design == PetLook::RedFox {
+                last * 3 / 5
+            } else {
+                last * 2 / 3
+            };
             let cap = contour[from..contour.len() - from].to_vec();
             shapes.push(ShapePrimitive::Polygon {
                 points: cap,
                 style: Self::flat(c.accent),
+            });
+            c.body
+        } else if self.design == PetLook::Fennec {
+            let from = last * 3 / 4;
+            let cap = contour[from..contour.len() - from].to_vec();
+            shapes.push(ShapePrimitive::Polygon {
+                points: cap,
+                style: Self::flat(c.outline),
             });
             c.body
         } else if self.design == PetLook::Calico {
@@ -220,30 +270,51 @@ impl Painter<'_> {
 
     pub(super) fn tail(&mut self, rig: &Rig) {
         let mut t = self.look.tail;
+        let c = self.colors;
         match self.design {
-            PetLook::Snow | PetLook::Lop | PetLook::Dutch => {
-                let x = (rig.tail_x - (0.077 * self.tail_projection)).clamp(0.117, 0.883);
+            PetLook::Snow
+            | PetLook::Lop
+            | PetLook::Dutch
+            | PetLook::Panda
+            | PetLook::Teddy
+            | PetLook::Polar
+            | PetLook::Golden
+            | PetLook::Pearl
+            | PetLook::Capybara => {
+                let x = (rig.tail_x - (0.068 * self.tail_projection)).clamp(0.117, 0.883);
                 let y = rig.tail_y.clamp(0.115, 0.885);
-                let radius = 0.084;
-                let ball = self.ellipse(
-                    0.0,
-                    0.0,
-                    radius,
-                    radius * 0.97,
-                    Self::flat(Color::rgb(0xfff6e5)),
-                );
+                let (radius, color, alpha) = match self.design {
+                    PetLook::Capybara => (0.028, c.body, 0.0),
+                    PetLook::Golden | PetLook::Pearl => (0.044, c.body, rig.torso_alpha),
+                    PetLook::Panda => (0.064, c.accent, rig.torso_alpha),
+                    PetLook::Teddy | PetLook::Polar => (0.066, c.body, rig.torso_alpha),
+                    _ => (0.084, Color::rgb(0xfff6e5), rig.torso_alpha),
+                };
+                let ball = self.ellipse(0.0, 0.0, radius, radius * 0.97, Self::flat(color));
                 self.add(
                     PartKind::TailBase,
                     (x, y),
                     0.0,
                     (1.0, 1.0),
-                    rig.torso_alpha,
-                    vec![ball],
+                    alpha,
+                    if alpha > 0.0 { vec![ball] } else { vec![] },
                 );
                 for kind in [PartKind::TailMid, PartKind::TailTip] {
                     self.add(kind, (x, y), 0.0, (1.0, 1.0), 0.0, vec![]);
                 }
                 return;
+            }
+            PetLook::RedFox => {
+                t.segment_length = 0.132;
+                t.radius = 0.064;
+            }
+            PetLook::Fennec => {
+                t.segment_length = 0.126;
+                t.radius = 0.046;
+            }
+            PetLook::RedPanda => {
+                t.segment_length = 0.136;
+                t.radius = 0.066;
             }
             PetLook::Ginger => {
                 t.segment_length *= 0.989;
@@ -266,7 +337,6 @@ impl Painter<'_> {
             }
             _ => {}
         }
-        let c = self.colors;
         let radius = t.radius * (1.0 + 0.43 * rig.puff);
         let w = self.look.body.outline_width;
         let margin = (radius * 1.18 + TAIL_MARGIN + w * 0.5).min(0.5);
@@ -296,8 +366,8 @@ impl Painter<'_> {
         let tip = (b.0 + (end.0 - b.0) * 0.94, b.1 + (end.1 - b.1) * 0.94);
         let (dx, dy) = (end.0 - tip.0, end.1 - tip.1);
         let tip_fill = Self::flat(match self.design {
-            PetLook::Calico => c.outline,
-            PetLook::Beagle | PetLook::Corgi => c.accent,
+            PetLook::Calico | PetLook::Fennec | PetLook::RedPanda => c.outline,
+            PetLook::Beagle | PetLook::Corgi | PetLook::RedFox => c.accent,
             _ => c.body,
         });
         let cap = self.capsule((dx.hypot(dy), 0.0), inner, tip_fill);
@@ -403,6 +473,45 @@ impl Painter<'_> {
                     Self::flat(color),
                 ));
             }
+            PetLook::Panda => {
+                shapes.push(self.curve(
+                    (-rx * 0.95, -ry * 0.62),
+                    &[
+                        [0.0, -ry * 0.72, rx * 0.95, -ry * 0.58],
+                        [rx * 0.98, -ry * 0.15, rx * 0.92, -ry * 0.06],
+                        [0.0, -ry * 0.18, -rx * 0.92, -ry * 0.06],
+                        [-rx * 0.98, -ry * 0.25, -rx * 0.95, -ry * 0.62],
+                    ],
+                    Self::flat(c.accent),
+                ));
+            }
+            PetLook::RedPanda => {
+                shapes.push(self.ellipse(
+                    0.0,
+                    ry * 0.45,
+                    rx * 0.86,
+                    ry * 0.46,
+                    Self::flat(c.outline),
+                ));
+            }
+            PetLook::Golden => {
+                shapes.push(self.ellipse(
+                    0.0,
+                    ry * 0.25,
+                    rx * 0.68,
+                    ry * 0.58,
+                    Self::flat(c.accent),
+                ));
+            }
+            PetLook::Pearl => {
+                shapes.push(self.ellipse(
+                    -rx * 0.68,
+                    0.0,
+                    rx * 0.20,
+                    ry * 0.78,
+                    Self::flat(c.accent),
+                ));
+            }
             _ => {}
         }
     }
@@ -459,7 +568,17 @@ impl Painter<'_> {
         shapes.push(self.neck(rig));
         self.markings(&mut shapes, rx, ry);
         let bib = rig.torso_rot.cos().max(0.0).powi(4);
-        if bib > 0.0 && !matches!(self.design, PetLook::Calico | PetLook::Snow) {
+        if bib > 0.0
+            && !matches!(
+                self.design,
+                PetLook::Calico
+                    | PetLook::Snow
+                    | PetLook::Panda
+                    | PetLook::Polar
+                    | PetLook::Pearl
+                    | PetLook::Capybara
+            )
+        {
             shapes.push(self.curve(
                 (-0.082, -0.14),
                 &[

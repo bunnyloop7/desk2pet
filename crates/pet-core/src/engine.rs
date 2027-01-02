@@ -2592,6 +2592,19 @@ impl PetEngine {
             crate::PetSpecies::Rabbit => {
                 overlay.ear_twitch = weight * (0.85 + 0.5 * (5. * angle).sin());
             }
+            crate::PetSpecies::Fox => {
+                overlay.ear_twitch = weight * (0.8 + 0.35 * (4. * angle).sin());
+                overlay.tail_flick = weight * (4. * angle).sin();
+                overlay.head_yaw = -0.45 * weight;
+            }
+            crate::PetSpecies::Bear => {
+                overlay.head_yaw = 0.65 * weight * (2. * angle).sin();
+                overlay.ear_twitch = weight * 0.55;
+            }
+            crate::PetSpecies::Hamster => {
+                overlay.ear_twitch = weight * (0.8 + 0.35 * (6. * angle).sin());
+                overlay.head_yaw = -0.35 * weight;
+            }
         }
     }
 

@@ -91,6 +91,15 @@ fn pet_menu(settings: &AppSettings) -> MenuItem {
                 PetLook::Snow => Message::PetSnow,
                 PetLook::Lop => Message::PetLop,
                 PetLook::Dutch => Message::PetDutch,
+                PetLook::RedFox => Message::PetRedFox,
+                PetLook::Fennec => Message::PetFennec,
+                PetLook::RedPanda => Message::PetRedPanda,
+                PetLook::Panda => Message::PetPanda,
+                PetLook::Teddy => Message::PetTeddy,
+                PetLook::Polar => Message::PetPolar,
+                PetLook::Golden => Message::PetGolden,
+                PetLook::Pearl => Message::PetPearl,
+                PetLook::Capybara => Message::PetCapybara,
             };
             MenuItem::choice(
                 text(settings.locale, name),

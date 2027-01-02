@@ -19,7 +19,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_USER, WS_CAPTION, WS_CHILD, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
-const GALLERY: i32 = 54;
+const GALLERY: i32 = 104;
 const SIZE_SLIDER: usize = 15;
 const SIZE_READOUT: usize = 16;
 const TBM_GETPOS: u32 = WM_USER;
@@ -321,12 +321,15 @@ impl Preferences {
         let mut icons = Vec::new();
         for (i, (look, item)) in native::portraits(form).enumerate() {
             let icon = Portrait::new(look, px(38) as u32);
-            let x = 24 + 47 * i as i32 + 6 * (i / 3) as i32;
+            let col = (i % 9) as i32;
+            let row = (i / 9) as i32;
+            let x = 24 + 47 * col + 6 * (col / 3);
+            let y = 85 + 49 * row;
             let button = control(
                 FIRST_PET + i,
                 "BUTTON",
                 (BS_ICON | BS_RADIOBUTTON | BS_PUSHLIKE) as u32,
-                [x, 85, 44, 44],
+                [x, y, 44, 44],
             );
             SetWindowTextW(button, wide(&item.label).as_ptr());
             SendMessageW(

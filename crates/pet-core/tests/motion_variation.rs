@@ -3,7 +3,14 @@ mod common;
 use common::Sim;
 use pet_core::{ActionKind, Liveliness, MotionVariant, PetConfig, PetSpecies, Point};
 
-const ANIMALS: [PetSpecies; 3] = [PetSpecies::Cat, PetSpecies::Dog, PetSpecies::Rabbit];
+const ANIMALS: [PetSpecies; 6] = [
+    PetSpecies::Cat,
+    PetSpecies::Dog,
+    PetSpecies::Rabbit,
+    PetSpecies::Fox,
+    PetSpecies::Bear,
+    PetSpecies::Hamster,
+];
 
 fn check_rotation(sequence: &[MotionVariant], expected: [MotionVariant; 3]) {
     assert!(sequence.len() >= 6);

@@ -220,7 +220,14 @@ fn stride_phase_and_slide_metric_detect_unlocked_animation() {
 #[test]
 fn walking_running_climbing_keep_feet_planted() {
     let (mut worst, mut cases) = (0.0f32, 0);
-    for species in [PetSpecies::Cat, PetSpecies::Dog, PetSpecies::Rabbit] {
+    for species in [
+        PetSpecies::Cat,
+        PetSpecies::Dog,
+        PetSpecies::Rabbit,
+        PetSpecies::Fox,
+        PetSpecies::Bear,
+        PetSpecies::Hamster,
+    ] {
         for size in [120.0, 240.0, 320.0] {
             for action in [ActionKind::Walk, ActionKind::Run, ActionKind::Climb] {
                 for frame in [8, 16, 33] {
@@ -256,6 +263,12 @@ fn walking_running_climbing_keep_feet_planted() {
                         (PetSpecies::Dog, ActionKind::Run) => 110.0,
                         (PetSpecies::Rabbit, ActionKind::Walk) => 75.0,
                         (PetSpecies::Rabbit, ActionKind::Run) => 120.0,
+                        (PetSpecies::Fox, ActionKind::Walk) => 78.0,
+                        (PetSpecies::Fox, ActionKind::Run) => 126.0,
+                        (PetSpecies::Bear, ActionKind::Walk) => 66.0,
+                        (PetSpecies::Bear, ActionKind::Run) => 104.0,
+                        (PetSpecies::Hamster, ActionKind::Walk) => 54.0,
+                        (PetSpecies::Hamster, ActionKind::Run) => 92.0,
                         _ => 44.0,
                     };
                     assert!((stride - size * expected / 240.0).abs() < 0.0001);
@@ -269,7 +282,7 @@ fn walking_running_climbing_keep_feet_planted() {
         }
     }
     println!("foot slide: worst {worst:.4}px over {cases} cases");
-    assert_eq!(cases, 81);
+    assert_eq!(cases, 162);
 }
 
 #[test]
@@ -309,7 +322,14 @@ fn stroke_pet(mut config: PetConfig, dx: f32) -> Sim {
 
 #[test]
 fn petting_responds_once_per_stroke_and_returns_to_rest() {
-    for species in [PetSpecies::Cat, PetSpecies::Dog, PetSpecies::Rabbit] {
+    for species in [
+        PetSpecies::Cat,
+        PetSpecies::Dog,
+        PetSpecies::Rabbit,
+        PetSpecies::Fox,
+        PetSpecies::Bear,
+        PetSpecies::Hamster,
+    ] {
         for size_px in [64., 160., 320.] {
             let mut sim = stroke_pet(
                 PetConfig {
@@ -329,7 +349,9 @@ fn petting_responds_once_per_stroke_and_returns_to_rest() {
             match species {
                 PetSpecies::Cat => assert!(sim.out.overlay.head_yaw.abs() > 0.25),
                 PetSpecies::Dog => assert!(sim.out.overlay.tail_flick.abs() > 0.25),
-                PetSpecies::Rabbit => assert!(sim.out.overlay.ear_twitch.abs() > 0.25),
+                PetSpecies::Rabbit | PetSpecies::Fox | PetSpecies::Bear | PetSpecies::Hamster => {
+                    assert!(sim.out.overlay.ear_twitch.abs() > 0.25)
+                }
             }
             sim.run(800);
             assert_eq!(sim.out.position, at);
@@ -379,7 +401,14 @@ fn petting_ignores_jitter_and_stops_on_interrupts() {
 
 #[test]
 fn two_nearby_taps_answer_with_a_paw_without_delaying_the_first_look() {
-    for species in [PetSpecies::Cat, PetSpecies::Dog, PetSpecies::Rabbit] {
+    for species in [
+        PetSpecies::Cat,
+        PetSpecies::Dog,
+        PetSpecies::Rabbit,
+        PetSpecies::Fox,
+        PetSpecies::Bear,
+        PetSpecies::Hamster,
+    ] {
         let mut sim = Sim::new(
             35,
             PetConfig {

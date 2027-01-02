@@ -52,7 +52,14 @@ export function petSize(value: string | null): number {
   const px = Number(value);
   return Number.isInteger(px) && px >= PET_SIZE.min && px <= PET_SIZE.max ? px : PET_SIZE.initial;
 }
-export const PET_LOOKS = ['ink', 'ginger', 'calico', 'beagle', 'corgi', 'dachshund', 'snow', 'lop', 'dutch'] as const;
+export const PET_LOOKS = [
+  'ink', 'ginger', 'calico',
+  'beagle', 'corgi', 'dachshund',
+  'snow', 'lop', 'dutch',
+  'red_fox', 'fennec', 'red_panda',
+  'panda', 'teddy', 'polar',
+  'golden', 'pearl', 'capybara',
+] as const;
 export type PetLook = (typeof PET_LOOKS)[number];
 
 export interface PetConfig {

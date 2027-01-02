@@ -35,18 +35,18 @@ impl Posing<'_> {
                 r.ear_left += 0.29 * pulse(phase, 0.0, 0.22, 0.53);
                 r.ear_right -= 0.32 * pulse(phase, 0.07, 0.38, 0.67);
                 match self.design.species() {
-                    PetSpecies::Cat => {
+                    PetSpecies::Cat | PetSpecies::Fox => {
                         r.fore_pad = 0.79 * turn;
                         r.front_near_px += 0.17 * turn;
                         r.front_near_py -= 0.25 * turn;
                         r.tail_2 -= 0.5 * hold;
                     }
-                    PetSpecies::Dog => {
+                    PetSpecies::Dog | PetSpecies::Bear => {
                         r.head_rot += 0.58 * pulse(phase, 0.42, 0.69, 0.93);
                         r.gape = 0.69 * turn;
                         r.tail_1 += 0.53 * (a * 3.0).sin() * hold;
                     }
-                    PetSpecies::Rabbit => {
+                    PetSpecies::Rabbit | PetSpecies::Hamster => {
                         r.ear_left += 0.56 * turn;
                         r.nose_lift = 0.014 * (a * 4.0).sin() * hold;
                         r.front_near_py -= 0.113 * turn;
@@ -57,9 +57,9 @@ impl Posing<'_> {
             Inspect | ReachOver => {
                 let reach = variation == ReachOver;
                 let (delay, tilt, depth) = match self.design.species() {
-                    PetSpecies::Cat => (0.05, 0.24, 0.085),
-                    PetSpecies::Dog => (0.0, 0.36, 0.061),
-                    PetSpecies::Rabbit => (0.13, 0.13, 0.105),
+                    PetSpecies::Cat | PetSpecies::Fox => (0.05, 0.24, 0.085),
+                    PetSpecies::Dog | PetSpecies::Bear => (0.0, 0.36, 0.061),
+                    PetSpecies::Rabbit | PetSpecies::Hamster => (0.13, 0.13, 0.105),
                 };
                 let lean = pulse(phase, delay, 0.39 + delay, 0.94);
                 let check = pulse(phase, 0.49, 0.67, 0.86);
@@ -73,7 +73,7 @@ impl Posing<'_> {
                 r.eye_open -= pulse(phase, 0.775, 0.831, 0.902);
                 r.happy = settle;
                 match self.design.species() {
-                    PetSpecies::Cat => {
+                    PetSpecies::Cat | PetSpecies::Fox => {
                         let pat = pulse(phase, 0.37, 0.54, 0.79);
                         r.ear_right += 0.30 * pulse(phase, 0.06, 0.24, 0.39);
                         r.ear_left -= 0.26 * check;
@@ -90,7 +90,7 @@ impl Posing<'_> {
                             r.gape = 0.54 * check;
                         }
                     }
-                    PetSpecies::Dog => {
+                    PetSpecies::Dog | PetSpecies::Bear => {
                         r.ear_left += 0.44 * lean;
                         r.ear_right -= 0.38 * check;
                         r.tail_1 += 0.58 * hold * (a * 3.0).sin();
@@ -108,7 +108,7 @@ impl Posing<'_> {
                             r.front_near_py -= 0.096 * check;
                         }
                     }
-                    PetSpecies::Rabbit => {
+                    PetSpecies::Rabbit | PetSpecies::Hamster => {
                         r.nose_lift = 0.018 * (a * 5.0).sin() * hold;
                         r.ear_left += 0.64 * pulse(phase, 0.03, 0.30, 0.67);
                         r.ear_right -= 0.52 * check;

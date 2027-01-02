@@ -47,9 +47,18 @@ impl MotionVariant {
             (Dog, Run) => [Regular, Gallop, PlayBound],
             (Rabbit, Walk) => [Regular, ShortHop, AlertHop],
             (Rabbit, Run) => [Regular, Dash, Binky],
+            (Fox, Walk) => [Regular, Prowl, HighStep],
+            (Fox, Run) => [Regular, Scamper, Pounce],
+            (Bear, Walk) => [Regular, SniffTrail, Prance],
+            (Bear, Run) => [Regular, Gallop, PlayBound],
+            (Hamster, Walk) => [Regular, ShortHop, SniffTrail],
+            (Hamster, Run) => [Regular, Scamper, Dash],
             (Cat, Sit | Stand) => [WashPaw, Knead, RubCheek],
             (Dog, Sit | Stand) => [SniffAir, ShakeOff, PlayBow],
             (Rabbit, Sit | Stand) => [Listen, WashFace, NoseWiggle],
+            (Fox, Sit | Stand) => [Listen, RubCheek, ShakeOff],
+            (Bear, Sit | Stand) => [WashPaw, SniffAir, PlayBow],
+            (Hamster, Sit | Stand) => [WashFace, NoseWiggle, Listen],
             _ => [Regular; 3],
         }
     }
@@ -63,6 +72,9 @@ impl MotionVariant {
             PetSpecies::Cat => 0.30,
             PetSpecies::Dog => 0.21,
             PetSpecies::Rabbit => 0.28,
+            PetSpecies::Fox => 0.25,
+            PetSpecies::Bear => 0.22,
+            PetSpecies::Hamster => 0.26,
         }
     }
 

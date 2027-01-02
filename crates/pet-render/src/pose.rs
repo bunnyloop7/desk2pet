@@ -513,6 +513,9 @@ impl Posing<'_> {
                 PetSpecies::Cat => (0.073, 0.0),
                 PetSpecies::Dog => (0.032, 0.089),
                 PetSpecies::Rabbit => (0.058, 0.013),
+                PetSpecies::Fox => (0.068, 0.024),
+                PetSpecies::Bear => (0.044, 0.052),
+                PetSpecies::Hamster => (0.062, 0.018),
             };
             gather.torso_sx -= weight * 0.16;
             gather.torso_y += weight * compression;
@@ -916,7 +919,14 @@ impl Painter<'_> {
                 }
                 let base = style.stroke_width * (part.scale_x * part.scale_y).abs().sqrt();
                 let border = RIM_WIDTH * self.size;
-                if matches!(self.design, PetLook::Snow | PetLook::Calico) {
+                if matches!(
+                    self.design,
+                    PetLook::Snow
+                        | PetLook::Calico
+                        | PetLook::Panda
+                        | PetLook::Polar
+                        | PetLook::Pearl
+                ) {
                     shapes.push(ShapePrimitive::Polyline {
                         points: points.clone(),
                         style: self.line(
@@ -1048,6 +1058,9 @@ pub fn build_frame_with_look(
         PetSpecies::Dog => 0.50,
         PetSpecies::Rabbit => 0.36,
         PetSpecies::Cat => 0.14,
+        PetSpecies::Fox => 0.28,
+        PetSpecies::Bear => 0.16,
+        PetSpecies::Hamster => 0.22,
     };
     rig.head_x += 0.044 * sway;
     rig.head_y += 0.024 * bob;

@@ -6,6 +6,15 @@ impl Painter<'_> {
         let (width, height) = match self.design {
             PetLook::Ginger => (1.092, 0.969),
             PetLook::Calico => (0.956, 1.016),
+            PetLook::RedFox => (1.04, 0.92),
+            PetLook::Fennec => (0.98, 0.91),
+            PetLook::RedPanda => (1.12, 0.96),
+            PetLook::Panda => (1.14, 1.04),
+            PetLook::Teddy => (1.08, 1.02),
+            PetLook::Polar => (1.00, 1.06),
+            PetLook::Golden => (1.20, 0.96),
+            PetLook::Pearl => (1.12, 0.94),
+            PetLook::Capybara => (1.16, 0.92),
             _ => (1.0, 1.0),
         };
         let scale = (
@@ -174,20 +183,100 @@ impl Painter<'_> {
         use PetLook::*;
         let c = self.colors;
         let at = (r.head_x, r.head_y);
-        let dog = self.design.species() == PetSpecies::Dog;
-        let fluff = if dog { 0.234 } else { 0.221 };
-        let mut shapes = vec![self.curve(
-            (0.0, -0.204),
-            &[
-                [0.191, -0.215, 0.208, -0.041],
-                [0.266, 0.071, fluff * 0.875, 0.126],
-                [0.146, 0.202, 0.0, 0.199],
-                [-0.146, 0.202, -fluff * 0.875, 0.126],
-                [-0.266, 0.071, -0.208, -0.041],
-                [-0.191, -0.215, 0.0, -0.204],
-            ],
-            Self::flat(c.body),
-        )];
+        let dog = matches!(self.design.species(), PetSpecies::Dog | PetSpecies::Bear);
+        let fluff = match self.design {
+            Golden => 0.275,
+            Pearl => 0.252,
+            Capybara => 0.242,
+            RedFox | Fennec => 0.248,
+            RedPanda => 0.258,
+            Panda | Teddy => 0.254,
+            _ if dog => 0.234,
+            _ => 0.221,
+        };
+        let mut shapes = if self.design == Capybara {
+            vec![self.curve(
+                (0.0, -0.178),
+                &[
+                    [0.185, -0.182, 0.225, -0.055],
+                    [0.252, 0.045, 0.238, 0.132],
+                    [0.185, 0.194, 0.0, 0.192],
+                    [-0.185, 0.194, -0.238, 0.132],
+                    [-0.252, 0.045, -0.225, -0.055],
+                    [-0.185, -0.182, 0.0, -0.178],
+                ],
+                Self::flat(c.body),
+            )]
+        } else {
+            vec![self.curve(
+                (0.0, -0.204),
+                &[
+                    [0.191, -0.215, 0.208, -0.041],
+                    [0.266, 0.071, fluff * 0.875, 0.126],
+                    [0.146, 0.202, 0.0, 0.199],
+                    [-0.146, 0.202, -fluff * 0.875, 0.126],
+                    [-0.266, 0.071, -0.208, -0.041],
+                    [-0.191, -0.215, 0.0, -0.204],
+                ],
+                Self::flat(c.body),
+            )]
+        };
+        if matches!(self.design, RedFox | Fennec) {
+            let x = turn * 0.095;
+            shapes.push(self.curve(
+                (-0.215 + x * 0.15, 0.048),
+                &[
+                    [-0.105 + x * 0.45, 0.025, x, 0.068],
+                    [0.105 + x * 0.45, 0.025, 0.215 + x * 0.15, 0.048],
+                    [0.185, 0.188, 0.0, 0.199],
+                    [-0.185, 0.188, -0.215 + x * 0.15, 0.048],
+                ],
+                Self::flat(c.accent),
+            ));
+        }
+        if self.design == RedPanda {
+            let x = turn * 0.10;
+            for side in [-1.0_f32, 1.0] {
+                shapes.push(self.ellipse(
+                    x + side * 0.115,
+                    0.092,
+                    0.088,
+                    0.064,
+                    Self::flat(c.accent),
+                ));
+                shapes.push(self.ellipse(
+                    x + side * 0.082,
+                    -0.062,
+                    0.036,
+                    0.022,
+                    Self::flat(c.accent),
+                ));
+            }
+            shapes.push(self.ellipse(x, 0.108, 0.092, 0.068, Self::flat(c.accent)));
+        }
+        if self.design == Golden {
+            let x = turn * 0.08;
+            shapes.push(self.ellipse(x, 0.118, 0.165, 0.075, Self::flat(c.accent)));
+        }
+        if self.design == Capybara {
+            // Iconic tiny tangerine balanced peacefully on top of the capybara's head.
+            let tx = turn * 0.035;
+            shapes.push(self.ellipse(tx, -0.205, 0.058, 0.048, Self::flat(Color::rgb(0xf28d35))));
+            shapes.push(self.ellipse(
+                tx - 0.016,
+                -0.220,
+                0.016,
+                0.010,
+                Self::flat(Color::rgb(0xffbe6b)),
+            ));
+            shapes.push(self.ellipse(
+                tx + 0.024,
+                -0.252,
+                0.028,
+                0.013,
+                Self::flat(Color::rgb(0x5b9b56)),
+            ));
+        }
         if matches!(self.design, Corgi | Beagle | Dutch) {
             let x = turn * 0.115;
             let top = if self.design == PetLook::Beagle {
@@ -297,6 +386,148 @@ impl Painter<'_> {
                         1.0,
                         1.0,
                         vec![ear, center],
+                        true,
+                    )
+                }
+                RedFox => {
+                    let ear = self.curve(
+                        (-0.10, -0.01),
+                        &[
+                            [-0.015, -0.24, 0.095, -0.255],
+                            [0.165, -0.265, 0.145, -0.08],
+                            [0.135, 0.06, 0.055, 0.105],
+                            [-0.02, 0.095, -0.10, -0.01],
+                        ],
+                        Self::flat(c.body),
+                    );
+                    let tip = self.curve(
+                        (0.015, -0.155),
+                        &[
+                            [0.085, -0.255, 0.125, -0.225],
+                            [0.152, -0.185, 0.135, -0.115],
+                            [0.075, -0.135, 0.015, -0.155],
+                        ],
+                        Self::flat(c.outline),
+                    );
+                    let center = self.curve(
+                        (-0.04, -0.04),
+                        &[
+                            [0.075, -0.195, 0.085, -0.11],
+                            [0.095, -0.045, 0.055, 0.03],
+                            [0.02, -0.025, -0.04, -0.04],
+                        ],
+                        Self::flat(c.accent),
+                    );
+                    (
+                        0.132,
+                        -0.148,
+                        0.55 * ear_turn + fold,
+                        1.06,
+                        1.08,
+                        vec![ear, tip, center],
+                        true,
+                    )
+                }
+                Fennec => {
+                    let ear = self.curve(
+                        (-0.075, 0.02),
+                        &[
+                            [0.03, -0.24, 0.185, -0.245],
+                            [0.255, -0.235, 0.205, -0.04],
+                            [0.155, 0.085, 0.045, 0.095],
+                            [-0.03, 0.085, -0.075, 0.02],
+                        ],
+                        Self::flat(c.body),
+                    );
+                    let center = self.curve(
+                        (-0.02, 0.0),
+                        &[
+                            [0.065, -0.185, 0.165, -0.185],
+                            [0.195, -0.155, 0.145, -0.025],
+                            [0.095, 0.045, -0.02, 0.0],
+                        ],
+                        Self::flat(Color::rgb(0xf2b1a3)),
+                    );
+                    (
+                        0.128,
+                        -0.132,
+                        0.16 + 0.45 * ear_turn + fold * 0.7,
+                        0.96,
+                        0.96,
+                        vec![ear, center],
+                        true,
+                    )
+                }
+                RedPanda => {
+                    let rim = self.ellipse(0.03, -0.05, 0.095, 0.105, Self::flat(c.accent));
+                    let inner = self.ellipse(0.03, -0.042, 0.062, 0.072, Self::flat(c.body));
+                    (
+                        0.148,
+                        -0.142,
+                        0.45 * ear_turn + fold * 0.6,
+                        1.0,
+                        1.0,
+                        vec![rim, inner],
+                        true,
+                    )
+                }
+                Panda | Teddy | Polar => {
+                    let outer_color = if self.design == Panda {
+                        c.accent
+                    } else {
+                        c.body
+                    };
+                    let inner_color = if self.design == Panda {
+                        c.accent
+                    } else if self.design == Polar {
+                        Color::rgb(0xe8b5b2)
+                    } else {
+                        c.accent
+                    };
+                    let rx = if self.design == Polar { 0.074 } else { 0.088 };
+                    let ry = if self.design == Polar { 0.076 } else { 0.086 };
+                    let mut parts = vec![self.ellipse(0.0, -0.02, rx, ry, Self::flat(outer_color))];
+                    if self.design != Panda {
+                        parts.push(self.ellipse(
+                            0.005,
+                            -0.015,
+                            rx * 0.56,
+                            ry * 0.56,
+                            Self::flat(inner_color),
+                        ));
+                    }
+                    let (ex, ey) = match self.design {
+                        Panda => (0.165, -0.155),
+                        Teddy => (0.178, -0.145),
+                        _ => (0.145, -0.155),
+                    };
+                    (ex, ey, 0.35 * ear_turn + fold * 0.4, 1.0, 1.0, parts, true)
+                }
+                Golden | Pearl | Capybara => {
+                    let (rx, ry, ex, ey) = match self.design {
+                        Capybara => (0.048, 0.056, 0.142, -0.145),
+                        Pearl => (0.056, 0.054, 0.152, -0.148),
+                        _ => (0.068, 0.064, 0.164, -0.150),
+                    };
+                    let outer = self.ellipse(0.0, -0.01, rx, ry, Self::flat(c.body));
+                    let inner = self.ellipse(
+                        0.0,
+                        -0.008,
+                        rx * 0.55,
+                        ry * 0.55,
+                        Self::flat(if self.design == Capybara {
+                            c.outline
+                        } else {
+                            Color::rgb(0xf2a7a1)
+                        }),
+                    );
+                    (
+                        ex,
+                        ey,
+                        0.38 * ear_turn + fold * 0.5,
+                        1.0,
+                        1.0,
+                        vec![outer, inner],
                         true,
                     )
                 }
@@ -451,6 +682,9 @@ impl Painter<'_> {
                 PetSpecies::Cat => 0.136 + 0.023 * turn * turn,
                 PetSpecies::Dog => 0.109,
                 PetSpecies::Rabbit => 0.125,
+                PetSpecies::Fox => 0.128,
+                PetSpecies::Bear => 0.105,
+                PetSpecies::Hamster => 0.118,
             };
         let (dx, dy) = rotate(offset * scale.0, self.pitch * 0.028 * scale.1, rig.head_rot);
         let open = rig.eye_open.clamp(0.0, 1.0);
@@ -466,11 +700,22 @@ impl Painter<'_> {
                 0.034
             } - 0.009 * rig.wide;
             let grow = (1.0 + 0.13 * rig.wide)
-                * if species == PetSpecies::Rabbit {
-                    0.78
-                } else {
-                    1.0
+                * match species {
+                    PetSpecies::Rabbit => 0.78,
+                    PetSpecies::Hamster => 0.84,
+                    PetSpecies::Bear => 0.90,
+                    _ => 1.0,
                 };
+            if self.design == PetLook::Panda {
+                shapes.push(ShapePrimitive::Ellipse {
+                    cx: (x * self.size),
+                    cy: ((y + 0.008) * self.size),
+                    rx: (0.072 * foreshorten * self.size),
+                    ry: (0.056 * self.size),
+                    rotation: side * -0.26,
+                    style: Self::flat(c.accent),
+                });
+            }
             if matches!(self.design, PetLook::Dachshund | PetLook::Beagle) {
                 let color = c.accent;
                 shapes.push(self.ellipse(x, -0.059, 0.032 * foreshorten, 0.016, Self::flat(color)));
@@ -574,6 +819,96 @@ impl Painter<'_> {
         }
         match species {
             PetSpecies::Dog => self.muzzle(&mut shapes, rig, turn),
+            PetSpecies::Bear => {
+                let snout = turn * 0.028;
+                let mask = match self.design {
+                    PetLook::Teddy => c.accent,
+                    PetLook::Polar => Color::rgb(0xffffff),
+                    _ => Color::rgb(0xf4ece2),
+                };
+                if self.design != PetLook::Panda {
+                    shapes.push(self.ellipse(snout, 0.104, 0.095, 0.072, Self::flat(mask)));
+                }
+                shapes.push(self.arc_line(
+                    (snout - 0.044, 0.118),
+                    &[
+                        [snout - 0.018, 0.138, snout, 0.108],
+                        [snout + 0.018, 0.138, snout + 0.044, 0.118],
+                    ],
+                    self.line(ink, 0.009),
+                ));
+                shapes.push(self.ellipse(snout, 0.072, 0.036, 0.024, Self::flat(ink)));
+            }
+            PetSpecies::Fox => {
+                let snout = turn * 0.034;
+                shapes.push(self.arc_line(
+                    (snout - 0.034, 0.104),
+                    &[
+                        [snout - 0.015, 0.120, snout, 0.096],
+                        [snout + 0.015, 0.120, snout + 0.034, 0.104],
+                    ],
+                    self.line(ink, 0.0085),
+                ));
+                shapes.push(self.curve(
+                    (snout - 0.022, 0.070),
+                    &[
+                        [snout - 0.016, 0.056, snout + 0.018, 0.062],
+                        [snout + 0.024, 0.072, snout, 0.088],
+                        [snout - 0.016, 0.084, snout - 0.022, 0.070],
+                    ],
+                    Self::flat(ink),
+                ));
+            }
+            PetSpecies::Hamster => {
+                let snout = turn
+                    * if self.design == PetLook::Capybara {
+                        0.046
+                    } else {
+                        0.020
+                    };
+                if self.design == PetLook::Capybara {
+                    shapes.push(self.ellipse(
+                        snout,
+                        0.096,
+                        0.108,
+                        0.068,
+                        Self::flat(c.outline.mix(c.body, 0.36)),
+                    ));
+                    shapes.push(self.arc_line(
+                        (snout - 0.042, 0.118),
+                        &[
+                            [snout - 0.014, 0.132, snout, 0.108],
+                            [snout + 0.014, 0.132, snout + 0.042, 0.118],
+                        ],
+                        self.line(ink, 0.009),
+                    ));
+                    for side in [-1.0_f32, 1.0] {
+                        shapes.push(self.ellipse(
+                            snout + side * 0.032,
+                            0.076,
+                            0.013,
+                            0.009,
+                            Self::flat(ink),
+                        ));
+                    }
+                } else {
+                    shapes.push(self.arc_line(
+                        (snout - 0.028, 0.102),
+                        &[
+                            [snout - 0.015, 0.116, snout, 0.088],
+                            [snout + 0.015, 0.116, snout + 0.028, 0.102],
+                        ],
+                        self.line(ink, 0.0085),
+                    ));
+                    shapes.push(self.ellipse(
+                        snout,
+                        0.078 - rig.nose_lift,
+                        0.019,
+                        0.013,
+                        Self::flat(Color::rgb(0xdf8488)),
+                    ));
+                }
+            }
             PetSpecies::Rabbit => {
                 let line = self.line(ink, 0.0085);
                 shapes.push(self.arc_line(

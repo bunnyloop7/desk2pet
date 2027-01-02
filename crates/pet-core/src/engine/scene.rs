@@ -375,6 +375,9 @@ impl PetEngine {
                         crate::PetSpecies::Cat => 202,
                         crate::PetSpecies::Dog => 159,
                         crate::PetSpecies::Rabbit => 110,
+                        crate::PetSpecies::Fox => 176,
+                        crate::PetSpecies::Bear => 185,
+                        crate::PetSpecies::Hamster => 132,
                     }
             };
             let mut jump = self.jump_steps(to, duration);
