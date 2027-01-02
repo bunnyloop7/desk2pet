@@ -313,3 +313,92 @@ fn resizing_while_holding_or_running_clears_obsolete_motion() {
             .all(|p| p.hold.is_none() && p.action != ActionKind::Run));
     }
 }
+
+#[test]
+fn multiple_pets_perch_on_different_windows_simultaneously() {
+    let mut g = PetGroup::new(
+        17,
+        PetConfig {
+            size_px: 120.,
+            ..Default::default()
+        },
+        vec![main_display()],
+    );
+    assert!(g.add(PetSpecies::Fox));
+    let win_a = common::window(21, 0, Rect::new(160., 460., 420., 280.));
+    let win_b = common::window(22, 1, Rect::new(820., 500., 420., 280.));
+    let mut i = PetInput {
+        now_ms: 1000,
+        local_hour: 14,
+        cursor: Point::new(10., 40.),
+        ..Default::default()
+    };
+    g.step(&i);
+    i.now_ms += 16;
+    i.windows = Some(vec![win_a, win_b]);
+    g.step(&i);
+    i.windows = None;
+
+    // Lift pet 0 onto window 21 and pet 1 onto window 22.
+    for (idx, target_x, target_y) in [(0usize, 370., 455.), (1usize, 1030., 495.)] {
+        let pos = g.step(&i).pets[idx].position;
+        i.cursor = Point::new(pos.x, pos.y - 60.);
+        i.shift_down = true;
+        i.now_ms += 16;
+        i.events.push(InputEvent::PrimaryDown);
+        i.primary_down = true;
+        g.step(&i);
+        i.events.clear();
+        i.cursor.x += 10.;
+        i.now_ms += 16;
+        let held = g.step(&i).pets[idx].position;
+        let off_x = held.x - i.cursor.x;
+        let off_y = held.y - i.cursor.y;
+        for _ in 0..25 {
+            i.cursor.x += (target_x - off_x - i.cursor.x) * 0.25;
+            i.cursor.y += (target_y - off_y - i.cursor.y) * 0.25;
+            i.now_ms += 16;
+            g.step(&i);
+        }
+        for _ in 0..10 {
+            i.now_ms += 16;
+            g.step(&i);
+        }
+        i.primary_down = false;
+        i.shift_down = false;
+        i.events.push(InputEvent::PrimaryUp);
+        i.now_ms += 16;
+        g.step(&i);
+        i.events.clear();
+        for _ in 0..40 {
+            i.now_ms += 16;
+            g.step(&i);
+        }
+    }
+
+    let watched = g.watched_windows();
+    assert!(
+        watched.contains(&21) && watched.contains(&22),
+        "{watched:?}"
+    );
+    let before = g.step(&i).pets;
+    assert!((before[0].position.y - 460.).abs() < 1.5);
+    assert!((before[1].position.y - 500.).abs() < 1.5);
+
+    // Moving ONLY window 21 shifts pet 0 without touching pet 1.
+    i.targeted_window_events.push((
+        21,
+        TrackedWindowEvent::Moved {
+            dx: 25.,
+            dy: -15.,
+            speed_px_s: 100.,
+        },
+    ));
+    i.now_ms += 16;
+    let after = g.step(&i).pets;
+    assert_eq!(
+        after[0].position,
+        Point::new(before[0].position.x + 25., before[0].position.y - 15.)
+    );
+    assert_eq!(after[1].position, before[1].position);
+}

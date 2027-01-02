@@ -265,14 +265,10 @@ impl PetEngine {
         let margin = size * 0.25;
         let side = if focus.x > self.position.x { -1.0 } else { 1.0 };
         let x = (focus.x + side * margin).clamp(edge.span_start + margin, edge.span_end - margin);
-        let Some((seat, _)) = self.fit_perch(window.bounds, x) else {
+        let Some((seat, _)) = self.fit_perch(window.bounds, x, window.is_box) else {
             return;
         };
-        let perch = Perch {
-            window_id: window.id,
-            bounds: window.bounds,
-            owner: window.owner_name.clone(),
-        };
+        let perch = Perch::from_window(window);
         self.visit(seat, focus, Some(perch), false);
     }
 
@@ -344,9 +340,10 @@ impl PetEngine {
             return;
         }
         let perch = Perch {
-            window_id: window.id,
+            window_id: window.parent_window_id.unwrap_or(window.id),
             bounds: Rect::new(bounds.x, seat.y, bounds.width, bounds.height),
             owner: window.owner_name.clone(),
+            is_box: window.is_box,
         };
         self.visit(seat, focus, Some(perch), true);
     }

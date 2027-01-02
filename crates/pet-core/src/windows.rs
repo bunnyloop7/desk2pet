@@ -4,6 +4,8 @@ use crate::geometry::{shared_seam, DisplayInfo, Point, Rect};
 
 pub const MIN_PERCH_WIDTH: f32 = 120.0;
 pub const MIN_PERCH_HEIGHT: f32 = 80.0;
+pub const MIN_BOX_WIDTH: f32 = 72.0;
+pub const MIN_BOX_HEIGHT: f32 = 36.0;
 pub const MIN_VISIBLE_ALPHA: f32 = 0.05;
 const MAC_KEEPOUT_WIDTH: f32 = 78.0;
 const WINDOWS_KEEPOUT_WIDTH: f32 = 140.0;
@@ -28,6 +30,10 @@ pub struct WindowSnapshot {
     pub is_self: bool,
     pub is_regular_app: bool,
     pub is_cloaked: bool,
+    #[serde(default)]
+    pub is_box: bool,
+    #[serde(default)]
+    pub parent_window_id: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,7 +146,7 @@ pub struct ScoredSurface {
     pub score: f32,
 }
 
-pub fn occludes(window: &WindowSnapshot) -> bool {
+fn is_visible_surface(window: &WindowSnapshot) -> bool {
     window.is_visible
         && !window.is_minimized
         && !window.is_cloaked
@@ -151,13 +157,22 @@ pub fn occludes(window: &WindowSnapshot) -> bool {
         && !window.is_self
 }
 
+pub fn occludes(window: &WindowSnapshot) -> bool {
+    is_visible_surface(window) && window.parent_window_id.is_none()
+}
+
 pub fn is_perch_candidate(window: &WindowSnapshot, excluded_apps: &[String]) -> bool {
     let owner = window.owner_name.to_lowercase();
-    occludes(window)
-        && !window.is_maximized
+    let (min_width, min_height) = if window.is_box {
+        (MIN_BOX_WIDTH, MIN_BOX_HEIGHT)
+    } else {
+        (MIN_PERCH_WIDTH, MIN_PERCH_HEIGHT)
+    };
+    is_visible_surface(window)
+        && (window.parent_window_id.is_some() || !window.is_maximized)
         && window.is_regular_app
-        && window.bounds.width >= MIN_PERCH_WIDTH
-        && window.bounds.height >= MIN_PERCH_HEIGHT
+        && window.bounds.width >= min_width
+        && window.bounds.height >= min_height
         && !excluded_apps.iter().any(|app| app.to_lowercase() == owner)
 }
 
@@ -271,37 +286,51 @@ fn push_window_edges(
             .collect()
     };
 
+    let box_config = if window.is_box {
+        PerchConfig {
+            min_span_px: (config.min_span_px * 0.65)
+                .max(36.0)
+                .min(config.min_span_px),
+            ..*config
+        }
+    } else {
+        *config
+    };
+    let effective = &box_config;
+
     let top = bounds.top();
     let above = top - area.top();
-    if top < area.bottom() && above >= config.pet_loaf_height {
+    if top < area.bottom() && above >= effective.pet_loaf_height {
         let mut blockers = across(&|o| o.top() <= top && top < o.bottom());
-        blockers.push(config.convention.keepout_span(&bounds));
+        if !window.is_box {
+            blockers.push(effective.convention.keepout_span(&bounds));
+        }
         let top_edge = edge(SurfaceKind::WindowTop, horizontal, top, above);
-        push_exposed(surfaces, top_edge, &blockers, config);
+        push_exposed(surfaces, top_edge, &blockers, effective);
     }
 
     let bottom = bounds.bottom();
     let below = area.bottom() - bottom;
-    if bottom > area.top() && below >= config.pet_loaf_height {
+    if bottom > area.top() && below >= effective.pet_loaf_height {
         let blockers = across(&|o| o.top() < bottom && bottom <= o.bottom());
         let bottom_edge = edge(SurfaceKind::WindowBottom, horizontal, bottom, below);
-        push_exposed(surfaces, bottom_edge, &blockers, config);
+        push_exposed(surfaces, bottom_edge, &blockers, effective);
     }
 
     let left = bounds.left();
     let outside_left = left - area.left();
-    if left < area.right() && outside_left >= config.min_span_px {
+    if left < area.right() && outside_left >= effective.min_span_px {
         let blockers = down(&|o| o.left() <= left && left < o.right());
         let left_edge = edge(SurfaceKind::WindowLeft, vertical, left, outside_left);
-        push_exposed(surfaces, left_edge, &blockers, config);
+        push_exposed(surfaces, left_edge, &blockers, effective);
     }
 
     let right = bounds.right();
     let outside_right = area.right() - right;
-    if right > area.left() && outside_right >= config.min_span_px {
+    if right > area.left() && outside_right >= effective.min_span_px {
         let blockers = down(&|o| o.left() < right && right <= o.right());
         let right_edge = edge(SurfaceKind::WindowRight, vertical, right, outside_right);
-        push_exposed(surfaces, right_edge, &blockers, config);
+        push_exposed(surfaces, right_edge, &blockers, effective);
     }
 }
 
@@ -335,6 +364,18 @@ fn push_display_edges(
         None => {
             let whole = floor(area.left(), area.right(), area.bottom());
             push_exposed(surfaces, whole, &[], config);
+            if let Some(bar) = display.dock_rect.filter(|bar| bar.height > bar.width) {
+                let start = bar.left().max(frame.left());
+                let end = bar.right().min(frame.right());
+                let above = bar.top() - area.top();
+                if end - start >= 36.0 && above >= config.pet_loaf_height {
+                    let dock_config = PerchConfig {
+                        min_span_px: config.min_span_px.min(36.0),
+                        ..*config
+                    };
+                    push_exposed(surfaces, floor(start, end, bar.top()), &[], &dock_config);
+                }
+            }
         }
     }
     for x in [area.left(), area.right()] {
@@ -367,7 +408,9 @@ pub fn build_perch_surfaces(
     for window in filter_perch_windows(windows, excluded_apps) {
         let occluders: Vec<Rect> = windows
             .iter()
-            .filter(|o| o.z_order < window.z_order && occludes(o))
+            .filter(|o| {
+                o.z_order < window.z_order && Some(o.id) != window.parent_window_id && occludes(o)
+            })
             .map(|o| o.bounds)
             .collect();
         for display in displays {

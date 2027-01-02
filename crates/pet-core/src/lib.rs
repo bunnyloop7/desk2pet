@@ -45,6 +45,6 @@ pub use physics::{
 pub use windows::{
     build_perch_surfaces, filter_perch_windows, is_perch_candidate, occludes, score_surfaces,
     subtract_occluded_spans, HeadroomPosture, PerchConfig, PerchSurface, PlatformConvention,
-    ScoredSurface, SurfaceKey, SurfaceKind, WindowSnapshot, MIN_PERCH_HEIGHT, MIN_PERCH_WIDTH,
-    MIN_VISIBLE_ALPHA,
+    ScoredSurface, SurfaceKey, SurfaceKind, WindowSnapshot, MIN_BOX_HEIGHT, MIN_BOX_WIDTH,
+    MIN_PERCH_HEIGHT, MIN_PERCH_WIDTH, MIN_VISIBLE_ALPHA,
 };

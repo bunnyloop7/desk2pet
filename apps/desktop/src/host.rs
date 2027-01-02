@@ -1,5 +1,5 @@
 use std::collections::hash_map::RandomState;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasher, Hasher};
 use std::io;
 
@@ -124,6 +124,7 @@ struct Gathered {
     commands: Vec<PetCommand>,
     events: Vec<InputEvent>,
     window_events: Vec<TrackedWindowEvent>,
+    targeted_window_events: Vec<(u64, TrackedWindowEvent)>,
     pointer: Option<Point>,
     button: Option<bool>,
 }
@@ -151,7 +152,8 @@ pub struct DesktopHost<B: PlatformBackend> {
     startup_commands: Vec<PetCommand>,
     windows: Vec<WindowSnapshot>,
     windows_wanted: bool,
-    watch: Option<Watch>,
+    watches: HashMap<u64, Watch>,
+    primary_watch: Option<u64>,
     fullscreen_poll: Option<FullscreenPoll>,
     fullscreen_queue: VecDeque<FullscreenSignal>,
     active_window: Option<Rect>,
@@ -251,7 +253,8 @@ impl<B: PlatformBackend> DesktopHost<B> {
             startup_commands,
             windows: Vec::new(),
             windows_wanted: false,
-            watch: None,
+            watches: HashMap::new(),
+            primary_watch: None,
             fullscreen_poll: None,
             fullscreen_queue: VecDeque::new(),
             active_window: None,
@@ -340,7 +343,9 @@ impl<B: PlatformBackend> DesktopHost<B> {
     }
 
     pub fn perched_app(&self) -> Option<&str> {
-        let id = self.watch.as_ref()?.id;
+        let id = self
+            .primary_watch
+            .or_else(|| self.watches.keys().next().copied())?;
         self.windows
             .iter()
             .find(|window| window.id == id)
@@ -518,7 +523,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
             self.windows = self.backend.query_windows();
             self.windows.clone()
         });
-        self.poll_watch(now, &mut gathered.window_events);
+        self.poll_watches(now, &mut gathered.targeted_window_events);
         let fullscreen = self.next_fullscreen_signal(now);
         let displays_changed = gathered.displays_changed.then(|| {
             self.settings_dirty = true;
@@ -537,6 +542,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
             events: gathered.events,
             windows,
             window_events: gathered.window_events,
+            targeted_window_events: gathered.targeted_window_events,
             active_window: self.active_window,
             pointed_box: None,
             fullscreen,
@@ -551,6 +557,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
         for request in &output.requests {
             self.handle_request(*request, now);
         }
+        self.reconcile_watches(now);
         output.next_wake_ms = self.next_wake(output.next_wake_ms, clock);
         let mut hint = None;
         if self.onboarding_pending() {
@@ -657,12 +664,16 @@ impl<B: PlatformBackend> DesktopHost<B> {
                 }
             }
             PlatformEvent::Window(event) => {
-                gathered.window_events.push(event);
-                if let Some(watch) = self.watch.as_mut() {
-                    if let Some(bounds) = self.backend.query_single_window(watch.id) {
-                        watch.bounds = bounds;
-                        watch.sampled_ms = clock.mono_ms;
+                if let Some(id) = self.primary_watch {
+                    gathered.targeted_window_events.push((id, event));
+                    if let Some(watch) = self.watches.get_mut(&id) {
+                        if let Some(bounds) = self.backend.query_single_window(watch.id) {
+                            watch.bounds = bounds;
+                            watch.sampled_ms = clock.mono_ms;
+                        }
                     }
+                } else {
+                    gathered.window_events.push(event);
                 }
             }
             PlatformEvent::ActiveWindow(bounds) => self.active_window = bounds,
@@ -859,38 +870,53 @@ impl<B: PlatformBackend> DesktopHost<B> {
         advanced && !mouse_or_modifier
     }
 
-    fn poll_watch(&mut self, now: u64, events: &mut Vec<TrackedWindowEvent>) {
-        if !self.visible {
+    fn poll_watches(&mut self, now: u64, events: &mut Vec<(u64, TrackedWindowEvent)>) {
+        if !self.visible || self.watches.is_empty() {
             return;
         }
-        let Some(watch) = self.watch.as_mut() else {
-            return;
-        };
-        if now < watch.next_poll_ms() {
-            return;
+        let due: Vec<u64> = self
+            .watches
+            .values()
+            .filter(|w| now >= w.next_poll_ms())
+            .map(|w| w.id)
+            .collect();
+        let mut closed = Vec::new();
+        for id in due {
+            let Some(bounds) = self.backend.query_single_window(id) else {
+                events.push((id, TrackedWindowEvent::Closed));
+                closed.push(id);
+                continue;
+            };
+            let Some(watch) = self.watches.get_mut(&id) else {
+                continue;
+            };
+            let previous = watch.bounds;
+            let elapsed_ms = now.saturating_sub(watch.sampled_ms).max(1);
+            watch.bounds = bounds;
+            watch.sampled_ms = now;
+            if bounds == previous {
+                continue;
+            }
+            watch.moving_until_ms = now + WATCH_SETTLE_MS;
+            if bounds.width != previous.width || bounds.height != previous.height {
+                events.push((id, TrackedWindowEvent::Resized(bounds)));
+            } else {
+                let (dx, dy) = (bounds.x - previous.x, bounds.y - previous.y);
+                events.push((
+                    id,
+                    TrackedWindowEvent::Moved {
+                        dx,
+                        dy,
+                        speed_px_s: dx.hypot(dy) * 1000.0 / elapsed_ms as f32,
+                    },
+                ));
+            }
         }
-        let Some(bounds) = self.backend.query_single_window(watch.id) else {
-            events.push(TrackedWindowEvent::Closed);
-            self.set_watch(None);
-            return;
-        };
-        let previous = watch.bounds;
-        let elapsed_ms = now.saturating_sub(watch.sampled_ms).max(1);
-        watch.bounds = bounds;
-        watch.sampled_ms = now;
-        if bounds == previous {
-            return;
-        }
-        watch.moving_until_ms = now + WATCH_SETTLE_MS;
-        if bounds.width != previous.width || bounds.height != previous.height {
-            events.push(TrackedWindowEvent::Resized(bounds));
-        } else {
-            let (dx, dy) = (bounds.x - previous.x, bounds.y - previous.y);
-            events.push(TrackedWindowEvent::Moved {
-                dx,
-                dy,
-                speed_px_s: dx.hypot(dy) * 1000.0 / elapsed_ms as f32,
-            });
+        if !closed.is_empty() {
+            for id in closed {
+                self.watches.remove(&id);
+            }
+            self.sync_primary_watch();
         }
     }
 
@@ -912,20 +938,13 @@ impl<B: PlatformBackend> DesktopHost<B> {
     fn handle_request(&mut self, request: ShellRequest, now: u64) {
         match request {
             ShellRequest::QueryWindowList => self.windows_wanted = true,
-            ShellRequest::WatchWindow(id) => {
-                let listed = self.windows.iter().find(|window| window.id == id);
-                let bounds = self
-                    .backend
-                    .query_single_window(id)
-                    .or_else(|| listed.map(|window| window.bounds));
-                self.set_watch(bounds.map(|bounds| Watch {
-                    id,
-                    bounds,
-                    sampled_ms: now,
-                    moving_until_ms: 0,
-                }));
+            ShellRequest::WatchWindow(id) => self.add_watch(id, now),
+            ShellRequest::UnwatchWindow => {
+                if !self.watches.is_empty() {
+                    self.watches.clear();
+                    self.sync_primary_watch();
+                }
             }
-            ShellRequest::UnwatchWindow => self.set_watch(None),
             ShellRequest::PollFullscreenWindow {
                 window_id,
                 interval_ms,
@@ -942,11 +961,57 @@ impl<B: PlatformBackend> DesktopHost<B> {
         }
     }
 
-    fn set_watch(&mut self, watch: Option<Watch>) {
-        self.backend
-            .watch_window(watch.as_ref().map(|watch| watch.id));
+    fn add_watch(&mut self, id: u64, now: u64) {
+        if self.watches.contains_key(&id) {
+            return;
+        }
+        let listed = self.windows.iter().find(|window| window.id == id);
+        let bounds = self
+            .backend
+            .query_single_window(id)
+            .or_else(|| listed.map(|window| window.bounds));
+        if let Some(bounds) = bounds {
+            self.watches.insert(
+                id,
+                Watch {
+                    id,
+                    bounds,
+                    sampled_ms: now,
+                    moving_until_ms: 0,
+                },
+            );
+            self.sync_primary_watch();
+        }
+    }
+
+    fn reconcile_watches(&mut self, now: u64) {
+        let active = self.engine.watched_windows();
+        let before_len = self.watches.len();
+        self.watches.retain(|id, _| active.contains(id));
+        let mut changed = self.watches.len() != before_len;
+        for id in active {
+            if !self.watches.contains_key(&id) {
+                self.add_watch(id, now);
+                changed = true;
+            }
+        }
+        if changed {
+            self.sync_primary_watch();
+        }
+    }
+
+    fn sync_primary_watch(&mut self) {
+        let next = self
+            .engine
+            .watched_windows()
+            .into_iter()
+            .find(|id| self.watches.contains_key(id))
+            .or_else(|| self.watches.keys().next().copied());
+        if self.primary_watch != next {
+            self.primary_watch = next;
+            self.backend.watch_window(next);
+        }
         self.menus_dirty = true;
-        self.watch = watch;
     }
 
     fn next_wake(&self, engine: Option<u64>, clock: HostClock) -> Option<u64> {
@@ -957,10 +1022,9 @@ impl<B: PlatformBackend> DesktopHost<B> {
             .filter(|&until| until != HIDE_UNTIL_SUMMONED)
             .map(|until| now.saturating_add(until.saturating_sub(clock.unix_ms)));
         let watch = self
-            .watch
-            .as_ref()
-            .filter(|_| self.visible)
-            .map(Watch::next_poll_ms);
+            .visible
+            .then(|| self.watches.values().map(Watch::next_poll_ms).min())
+            .flatten();
         let fullscreen = self.fullscreen_poll.as_ref().map(|poll| poll.next_ms);
         let pending = (self.windows_wanted && self.visible
             || !self.fullscreen_queue.is_empty()

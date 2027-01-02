@@ -87,7 +87,7 @@ async function start(): Promise<void> {
   const clock = new PlaygroundClock();
   const pointer = { x: -1000, y: -1000, down: false, shift: false, movedAt: -RAMP_MS };
   let events: InputEvent[] = [];
-  let windowEvents: WindowEvent[] = [];
+  let targetedWindowEvents: [number, WindowEvent][] = [];
   let commands: PetCommand[] = [];
   let together: PetInput['together'];
   let windowsDirty = true;
@@ -97,7 +97,7 @@ async function start(): Promise<void> {
   let hide = false;
   let inputLost = false;
   let hour = 'auto';
-  let watched: number | null = null;
+  let watched = new Set<number>();
   let consumed = false;
   let raf = 0;
   let timer = 0;
@@ -137,23 +137,22 @@ async function start(): Promise<void> {
   const desktop = new Desktop($('#windows'), {
     changed(id, event) {
       windowsDirty = true;
-      if (event && id === watched) windowEvents.push(event);
+      if (event && watched.has(id)) targetedWindowEvents.push([id, event]);
       wake();
     },
     raised() {
       windowsDirty = true;
-      if (watched !== null && last) {
-        const id = watched;
-        const covered = () => {
-          const rect = desktop.snapshot();
+      if (watched.size > 0 && last) {
+        const rect = desktop.snapshot();
+        for (const id of watched) {
           const perch = rect.find((win) => win.id === id);
-          if (!perch) return false;
+          if (!perch) continue;
           const { x, y } = last.debug.support ?? last.step.position;
-          return rect.some((win) => win.z_order < perch.z_order && !win.is_minimized
+          const covered = rect.some((win) => !win.parent_window_id && win.z_order < perch.z_order && !win.is_minimized
             && x >= win.bounds.x && x < win.bounds.x + win.bounds.width
             && y >= win.bounds.y && y < win.bounds.y + win.bounds.height);
-        };
-        if (covered()) windowEvents.push('Occluded');
+          if (covered) targetedWindowEvents.push([id, 'Occluded']);
+        }
       }
       wake();
     },
@@ -194,7 +193,7 @@ async function start(): Promise<void> {
       shift_down: pointer.shift,
       input_lost: inputLost,
       events,
-      window_events: windowEvents,
+      targeted_window_events: targetedWindowEvents,
       active_window: desktop.activeRect(),
       pointed_box: desktop.pointedBox(pointer.x, pointer.y),
       summon,
@@ -206,7 +205,7 @@ async function start(): Promise<void> {
     if (displaysDirty) input.displays_changed = [display()];
     const changed = configDirty ? structuredClone(config) : undefined;
     events = [];
-    windowEvents = [];
+    targetedWindowEvents = [];
     commands = [];
     together = undefined;
     windowsDirty = displaysDirty = configDirty = summon = hide = inputLost = false;
@@ -216,11 +215,11 @@ async function start(): Promise<void> {
     }
     if (changed) engine.updateConfig(changed);
     const result = engine.step(input);
-    const { step } = result;
+    const { step, debug } = result;
+    watched = new Set(debug.watched_windows ?? []);
     for (const request of step.requests) {
       if (request === 'QueryWindowList') windowsDirty = true;
-      else if (request === 'UnwatchWindow') watched = null;
-      else if (typeof request === 'object' && 'WatchWindow' in request) watched = request.WatchWindow;
+      else if (typeof request === 'object' && 'WatchWindow' in request) watched.add(request.WatchWindow);
     }
     if (recording) {
       recording.recorder.push({ input, config: changed });
@@ -436,8 +435,9 @@ async function start(): Promise<void> {
     flush();
     if (!last.step.input_window_enabled || !overPet()) return;
     event.preventDefault();
-    $('#m-exclude').hidden = watched === null;
-    menu.dataset.window = String(watched ?? '');
+    const firstWatched = watched.values().next().value;
+    $('#m-exclude').hidden = firstWatched === undefined;
+    menu.dataset.window = String(firstWatched ?? '');
     menu.hidden = false;
     menu.style.left = `${Math.min(event.clientX, innerWidth - menu.offsetWidth - 8)}px`;
     menu.style.top = `${Math.min(event.clientY, innerHeight - menu.offsetHeight - 8)}px`;

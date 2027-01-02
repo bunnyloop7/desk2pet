@@ -352,3 +352,33 @@ fn scoring_is_independent_of_input_order() {
     assert_eq!(ranking(&[a.clone(), b.clone()], away, None), vec![3, 7]);
     assert_eq!(ranking(&[b, a], away, None), vec![3, 7]);
 }
+
+#[test]
+fn interior_boxes_inside_maximized_windows_and_side_docks_are_perchable() {
+    let mut parent = window(10, 1, Rect::new(0.0, 30.0, 1500.0, 920.0));
+    parent.is_maximized = true;
+    let mut box_card = window(1001, 1, Rect::new(220.0, 360.0, 180.0, 90.0));
+    box_card.is_box = true;
+    box_card.parent_window_id = Some(10);
+    let front = window(11, 0, Rect::new(340.0, 300.0, 200.0, 200.0));
+    let top = surfaces_of(
+        &[front, parent, box_card],
+        PlatformConvention::MacOs,
+        1001,
+        SurfaceKind::WindowTop,
+    );
+    // Box skips titlebar keepout and is occluded only by windows in front of its parent.
+    assert_eq!(spans(&top), vec![(220.0, 340.0)]);
+    assert_eq!(top[0].anchor_coord, 360.0);
+
+    let mut side_dock = main_display();
+    side_dock.work_area = Rect::new(60.0, 30.0, 1440.0, 970.0);
+    side_dock.dock_rect = Some(Rect::new(0.0, 260.0, 60.0, 460.0));
+    let surfaces = build_perch_surfaces(&[], &[side_dock], &[], &config(PlatformConvention::MacOs));
+    assert!(surfaces.iter().any(|s| {
+        s.kind == SurfaceKind::TaskbarOrDock
+            && (s.anchor_coord - 260.0).abs() < 1.0
+            && s.span_start == 0.0
+            && s.span_end == 60.0
+    }));
+}

@@ -37,7 +37,17 @@ export class Desktop {
       this.build(root, 1, 'window.notes', 'Notes', '<textarea data-i18n-placeholder="notes.placeholder" spellcheck="false"></textarea>'),
       this.build(root, 2, 'window.work', 'Workspace', `
         <div class="sketch">
-          <div class="shelf" aria-hidden="true">
+          <div class="box-row">
+            <div class="box-card" data-perch-box>
+              <span class="box-dot"></span>
+              <span class="box-lines"><span></span><span></span></span>
+            </div>
+            <div class="box-card" data-perch-box>
+              <span class="box-dot warm"></span>
+              <span class="box-lines"><span></span><span></span></span>
+            </div>
+          </div>
+          <div class="shelf" data-perch-box aria-hidden="true">
             <svg viewBox="0 0 60 60">
               <path d="M17 30C25 15 44 18 50 30C44 43 25 45 17 30L9 38V22Z" fill="#82b3cd"/>
               <path d="M28 23Q33 30 28 37M24 25Q28 30 24 35" fill="none" stroke="#e1f3fc" stroke-width="2.6"/>
@@ -90,13 +100,15 @@ export class Desktop {
   }
 
   snapshot(): WindowSnapshot[] {
-    return this.windows
-      .filter((win) => !win.closed)
-      .map((win) => ({
+    const out: WindowSnapshot[] = [];
+    for (const win of this.windows) {
+      if (win.closed) continue;
+      const z = this.order.indexOf(win.id);
+      out.push({
         id: win.id,
         owner_name: win.owner,
         bounds: { ...win.rect },
-        z_order: this.order.indexOf(win.id),
+        z_order: z,
         is_visible: !win.minimized,
         is_minimized: win.minimized,
         is_maximized: win.restored !== null,
@@ -107,7 +119,35 @@ export class Desktop {
         is_self: false,
         is_regular_app: true,
         is_cloaked: false,
-      }));
+        is_box: false,
+        parent_window_id: null,
+      });
+      if (win.minimized) continue;
+      let idx = 1;
+      for (const box of win.element.querySelectorAll<HTMLElement>('[data-perch-box]')) {
+        const rect = box.getBoundingClientRect();
+        if (rect.width < 72 || rect.height < 36) continue;
+        out.push({
+          id: win.id * 1000 + idx++,
+          owner_name: win.owner,
+          bounds: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+          z_order: z,
+          is_visible: true,
+          is_minimized: false,
+          is_maximized: false,
+          is_transparent: false,
+          alpha: 1,
+          is_click_through: false,
+          is_on_current_desktop: true,
+          is_self: false,
+          is_regular_app: true,
+          is_cloaked: false,
+          is_box: true,
+          parent_window_id: win.id,
+        });
+      }
+    }
+    return out;
   }
 
   pointedBox(x: number, y: number): Rect | undefined {

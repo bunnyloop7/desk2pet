@@ -77,6 +77,7 @@ struct Input {
     events: Vec<InputEvent>,
     windows: Option<Vec<WindowSnapshot>>,
     window_events: Vec<TrackedWindowEvent>,
+    targeted_window_events: Vec<(u64, TrackedWindowEvent)>,
     active_window: Option<Rect>,
     pointed_box: Option<Rect>,
     fullscreen: Option<Fullscreen>,
@@ -101,6 +102,7 @@ impl Default for Input {
             events: Vec::new(),
             windows: None,
             window_events: Vec::new(),
+            targeted_window_events: Vec::new(),
             active_window: None,
             pointed_box: None,
             fullscreen: None,
@@ -127,6 +129,7 @@ impl From<Input> for PetInput {
             events: input.events,
             windows: input.windows,
             window_events: input.window_events,
+            targeted_window_events: input.targeted_window_events,
             active_window: input.active_window,
             pointed_box: input.pointed_box,
             fullscreen: input.fullscreen.map(FullscreenSignal::from),
@@ -166,6 +169,8 @@ struct Debug<'a> {
     surfaces: &'a [PerchSurface],
     #[serde(skip_serializing_if = "Option::is_none")]
     inspection: Option<(Point, f32)>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    watched_windows: Vec<u64>,
 }
 
 #[derive(Serialize)]
@@ -244,6 +249,7 @@ fn render(handle: &mut D2pHandle, json: &[u8]) -> Result<Vec<u8>, String> {
         .collect();
     let Companion { step, frame } = all.remove(group.focus);
     let current = &pets[group.focus];
+    let watched_windows = handle.engine.watched_windows();
     let debug = Debug {
         grab_zone: current.held_zone(),
         surfaces: current.surfaces(),
@@ -254,6 +260,7 @@ fn render(handle: &mut D2pHandle, json: &[u8]) -> Result<Vec<u8>, String> {
             pet_core::MotionVariant::Traverse => Some("traverse"),
             _ => None,
         },
+        watched_windows,
     };
     let focus = (!all.is_empty()).then_some(group.focus);
     serde_json::to_vec(&Rendered {

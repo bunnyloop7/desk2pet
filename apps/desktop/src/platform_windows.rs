@@ -47,23 +47,24 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, EnumWindows, GetClassNameW, GetCursorPos, GetForegroundWindow,
-    GetLayeredWindowAttributes, GetMenuItemCount, GetMessagePos, GetSystemMetrics, GetWindow,
-    GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed,
-    LoadCursorW, LoadIconW, MsgWaitForMultipleObjectsEx, PeekMessageW, PostMessageW,
-    RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow, SetLayeredWindowAttributes,
-    SetWindowDisplayAffinity, SetWindowPos, ShowWindow, SystemParametersInfoW, TrackPopupMenuEx,
-    TranslateMessage, UpdateLayeredWindow, EDD_GET_DEVICE_INTERFACE_NAME,
-    EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, GW_OWNER, HMENU,
-    HWND_TOPMOST, IDC_HAND, IDI_APPLICATION, LWA_ALPHA, MA_NOACTIVATE, MF_CHECKED, MF_GRAYED,
-    MF_POPUP, MF_STRING, MONITORINFOF_PRIMARY, MSG, MWMO_INPUTAVAILABLE, OBJID_WINDOW,
-    PBT_APMRESUMEAUTOMATIC, PM_REMOVE, QS_ALLINPUT, SM_SWAPBUTTON, SPI_GETCLIENTAREAANIMATION,
-    SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, ULW_ALPHA, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_DISPLAYCHANGE, WM_ENDSESSION,
-    WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NULL,
-    WM_POWERBROADCAST, WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_APPWINDOW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    DispatchMessageW, EnumChildWindows, EnumWindows, GetClassNameW, GetCursorPos,
+    GetForegroundWindow, GetLayeredWindowAttributes, GetMenuItemCount, GetMessagePos,
+    GetSystemMetrics, GetWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic,
+    IsWindowVisible, IsZoomed, LoadCursorW, LoadIconW, MsgWaitForMultipleObjectsEx, PeekMessageW,
+    PostMessageW, RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow,
+    SetLayeredWindowAttributes, SetWindowDisplayAffinity, SetWindowPos, ShowWindow,
+    SystemParametersInfoW, TrackPopupMenuEx, TranslateMessage, UpdateLayeredWindow,
+    EDD_GET_DEVICE_INTERFACE_NAME, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND,
+    GWL_EXSTYLE, GW_OWNER, HMENU, HWND_TOPMOST, IDC_HAND, IDI_APPLICATION, LWA_ALPHA,
+    MA_NOACTIVATE, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_STRING, MONITORINFOF_PRIMARY, MSG,
+    MWMO_INPUTAVAILABLE, OBJID_WINDOW, PBT_APMRESUMEAUTOMATIC, PM_REMOVE, QS_ALLINPUT,
+    SM_SWAPBUTTON, SPI_GETCLIENTAREAANIMATION, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE,
+    SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, ULW_ALPHA,
+    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
+    WM_CAPTURECHANGED, WM_CLOSE, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NULL, WM_POWERBROADCAST, WM_QUIT,
+    WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 use crate::backend::{
@@ -454,14 +455,38 @@ fn monitors() -> Vec<Monitor> {
     handles.into_iter().filter_map(monitor_info).collect()
 }
 
-fn taskbar_rect() -> Option<Rect> {
+fn taskbar_rects() -> Vec<Rect> {
     unsafe {
         let mut data: APPBARDATA = zeroed();
         data.cbSize = size_of::<APPBARDATA>() as u32;
         if SHAppBarMessage(ABM_GETSTATE, &mut data) & ABS_AUTOHIDE as usize != 0 {
-            return None;
+            return Vec::new();
         }
-        (SHAppBarMessage(ABM_GETTASKBARPOS, &mut data) != 0).then(|| to_rect(data.rc))
+        let mut bars = Vec::new();
+        if SHAppBarMessage(ABM_GETTASKBARPOS, &mut data) != 0 {
+            bars.push(to_rect(data.rc));
+        }
+        for window in top_level_windows() {
+            if IsWindowVisible(window) == 0 {
+                continue;
+            }
+            let mut buffer = [0u16; 64];
+            GetClassNameW(window, buffer.as_mut_ptr(), buffer.len() as i32);
+            let name = wide_text(&buffer);
+            if matches!(name.as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+                if let Some(rect) = physical_bounds(window) {
+                    if !bars.iter().any(|existing| {
+                        (existing.x - rect.x).abs() < 2.0
+                            && (existing.y - rect.y).abs() < 2.0
+                            && (existing.width - rect.width).abs() < 2.0
+                            && (existing.height - rect.height).abs() < 2.0
+                    }) {
+                        bars.push(rect);
+                    }
+                }
+            }
+        }
+        bars
     }
 }
 
@@ -492,12 +517,11 @@ impl Layout {
             logical,
             displays: Vec::new(),
         };
-        let taskbar = taskbar_rect();
+        let bars = taskbar_rects();
         layout.displays = monitors
             .into_iter()
             .zip(&layout.logical)
             .map(|(monitor, &frame)| {
-                let bars: Vec<Rect> = taskbar.filter(|_| monitor.is_primary).into_iter().collect();
                 let dock = dock_rect_from(&monitor.frame, &monitor.work_area, &bars);
                 DisplayInfo {
                     display_id: monitor.display_id,
@@ -638,6 +662,54 @@ fn window_alpha(window: HWND, ex_style: u32) -> f32 {
     }
 }
 
+unsafe extern "system" fn collect_child_window(window: HWND, list: LPARAM) -> i32 {
+    let children = &mut *(list as *mut Vec<HWND>);
+    if children.len() >= 48 {
+        return 0;
+    }
+    if IsWindowVisible(window) != 0 {
+        children.push(window);
+    }
+    1
+}
+
+fn child_boxes(parent: HWND, parent_bounds: Rect, layout: &Layout) -> Vec<Rect> {
+    let mut children: Vec<HWND> = Vec::new();
+    unsafe {
+        EnumChildWindows(
+            parent,
+            Some(collect_child_window),
+            &mut children as *mut _ as LPARAM,
+        );
+    }
+    let mut boxes = Vec::new();
+    for child in children {
+        if boxes.len() >= 18 {
+            break;
+        }
+        let Some(raw) = physical_bounds(child) else {
+            continue;
+        };
+        let bounds = layout.convert(raw);
+        let inside = bounds.left() >= parent_bounds.left() - 2.0
+            && bounds.top() >= parent_bounds.top() - 2.0
+            && bounds.right() <= parent_bounds.right() + 2.0
+            && bounds.bottom() <= parent_bounds.bottom() + 2.0;
+        let distinct = (parent_bounds.width - bounds.width).abs() >= 16.0
+            || (parent_bounds.height - bounds.height).abs() >= 16.0;
+        let duplicate = boxes.iter().any(|prev: &Rect| {
+            (prev.x - bounds.x).abs() < 12.0
+                && (prev.y - bounds.y).abs() < 12.0
+                && (prev.width - bounds.width).abs() < 12.0
+                && (prev.height - bounds.height).abs() < 12.0
+        });
+        if inside && distinct && !duplicate && bounds.width >= 80.0 && bounds.height >= 48.0 {
+            boxes.push(bounds);
+        }
+    }
+    boxes
+}
+
 fn snapshot_window(window: HWND, z_order: usize, layout: &Layout) -> WindowSnapshot {
     let (pid, _) = owner_pid(window);
     let (visible, ex_style, owner) = unsafe {
@@ -651,10 +723,26 @@ fn snapshot_window(window: HWND, z_order: usize, layout: &Layout) -> WindowSnaps
     let bounds = layout.convert(physical_bounds(window).unwrap_or_default());
     let alpha = window_alpha(window, ex_style);
     let app_window = ex_style & WS_EX_APPWINDOW != 0;
-    let is_regular_app = ex_style & WS_EX_TOOLWINDOW == 0
-        && (app_window || (owner.is_null() && ex_style & WS_EX_NOACTIVATE == 0))
-        && !is_shell_window(window);
+    let shell = is_shell_window(window);
     let click_through = WS_EX_TRANSPARENT | WS_EX_LAYERED;
+    let is_click_through = ex_style & click_through == click_through;
+    let covers_screen = layout
+        .displays
+        .iter()
+        .any(|d| bounds.overlap_area(&d.frame) >= d.frame.width * d.frame.height);
+    let is_regular_window = ex_style & WS_EX_TOOLWINDOW == 0
+        && (app_window || (owner.is_null() && ex_style & WS_EX_NOACTIVATE == 0))
+        && !shell;
+    let is_floating_panel = !is_regular_window
+        && !shell
+        && visible
+        && cloaked == 0
+        && !is_click_through
+        && !covers_screen
+        && pid != std::process::id()
+        && alpha >= 0.5
+        && bounds.width >= pet_core::MIN_BOX_WIDTH
+        && bounds.height >= pet_core::MIN_BOX_HEIGHT;
     WindowSnapshot {
         id: window as usize as u64,
         owner_name: if visible {
@@ -670,11 +758,13 @@ fn snapshot_window(window: HWND, z_order: usize, layout: &Layout) -> WindowSnaps
             || covers_work_area(&bounds, &layout.displays, MAXIMIZED_TOLERANCE),
         is_transparent: alpha < MIN_VISIBLE_ALPHA,
         alpha,
-        is_click_through: ex_style & click_through == click_through,
+        is_click_through,
         is_on_current_desktop: cloaked & DWM_CLOAKED_SHELL == 0,
         is_self: pid == std::process::id(),
-        is_regular_app,
+        is_regular_app: is_regular_window || is_floating_panel,
         is_cloaked: cloaked != 0,
+        is_box: is_floating_panel,
+        parent_window_id: None,
     }
 }
 
@@ -1238,11 +1328,55 @@ impl PlatformBackend for WindowsBackend {
     }
 
     fn query_windows(&mut self) -> Vec<WindowSnapshot> {
-        top_level_windows()
-            .into_iter()
+        let handles = top_level_windows();
+        let mut snapshots: Vec<WindowSnapshot> = handles
+            .iter()
             .enumerate()
-            .map(|(z_order, window)| snapshot_window(window, z_order, &self.layout))
-            .collect()
+            .map(|(z_order, &window)| snapshot_window(window, z_order, &self.layout))
+            .collect();
+        let mut inspected = 0;
+        let mut extra = Vec::new();
+        for (&hwnd, snap) in handles.iter().zip(snapshots.iter()) {
+            if inspected >= 2 {
+                break;
+            }
+            if snap.is_visible
+                && !snap.is_minimized
+                && !snap.is_cloaked
+                && !snap.is_self
+                && snap.is_regular_app
+                && !snap.is_box
+                && snap.bounds.width >= pet_core::MIN_PERCH_WIDTH
+                && snap.bounds.height >= pet_core::MIN_PERCH_HEIGHT
+            {
+                inspected += 1;
+                for (idx, bounds) in child_boxes(hwnd, snap.bounds, &self.layout)
+                    .into_iter()
+                    .enumerate()
+                {
+                    extra.push(WindowSnapshot {
+                        id: (1u64 << 62) | ((snap.id & 0x0fff_ffff) << 12) | (idx as u64 + 1),
+                        owner_name: snap.owner_name.clone(),
+                        bounds,
+                        z_order: snap.z_order,
+                        is_visible: true,
+                        is_minimized: false,
+                        is_maximized: false,
+                        is_transparent: false,
+                        alpha: 1.0,
+                        is_click_through: false,
+                        is_on_current_desktop: true,
+                        is_self: false,
+                        is_regular_app: true,
+                        is_cloaked: false,
+                        is_box: true,
+                        parent_window_id: Some(snap.id),
+                    });
+                }
+            }
+        }
+        snapshots.extend(extra);
+        snapshots
     }
 
     fn query_single_window(&mut self, window_id: u64) -> Option<Rect> {

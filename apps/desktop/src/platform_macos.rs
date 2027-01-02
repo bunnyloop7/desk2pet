@@ -143,6 +143,14 @@ extern "C" {
     fn CFAbsoluteTimeGetCurrent() -> f64;
 }
 
+#[link(name = "ApplicationServices", kind = "framework")]
+extern "C" {
+    fn AXIsProcessTrusted() -> u8;
+    fn AXUIElementCreateApplication(pid: i32) -> CfRef;
+    fn AXUIElementCopyAttributeValue(element: CfRef, attribute: CfRef, value: *mut CfRef) -> i32;
+    fn AXValueGetValue(value: CfRef, kind: u32, out: *mut c_void) -> u8;
+}
+
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
     static kCGWindowNumber: CfRef;
@@ -882,10 +890,132 @@ fn is_regular_process(pid: i64, cache: &mut HashMap<i64, bool>) -> bool {
     })
 }
 
+fn ax_attr(element: CfRef, name: &CStr) -> Option<Owned> {
+    let key = Owned::new(unsafe { CFStringCreateWithCString(null(), name.as_ptr(), UTF8) })?;
+    let mut out: CfRef = null();
+    let status = unsafe { AXUIElementCopyAttributeValue(element, key.0, &mut out) };
+    (status == 0).then(|| Owned::new(out)).flatten()
+}
+
+fn ax_rect(element: CfRef) -> Option<Rect> {
+    const AX_VALUE_CGPOINT: u32 = 1;
+    const AX_VALUE_CGSIZE: u32 = 2;
+    let pos_val = ax_attr(element, c"AXPosition")?;
+    let size_val = ax_attr(element, c"AXSize")?;
+    let mut pt = CgPoint::default();
+    let mut sz = CgSize::default();
+    let ok = unsafe {
+        AXValueGetValue(
+            pos_val.0,
+            AX_VALUE_CGPOINT,
+            (&mut pt as *mut CgPoint).cast(),
+        ) != 0
+            && AXValueGetValue(size_val.0, AX_VALUE_CGSIZE, (&mut sz as *mut CgSize).cast()) != 0
+    };
+    ok.then(|| Rect::new(pt.x as f32, pt.y as f32, sz.width as f32, sz.height as f32))
+}
+
+fn ax_container_role(role: &str) -> bool {
+    matches!(
+        role,
+        "AXGroup"
+            | "AXScrollArea"
+            | "AXSplitGroup"
+            | "AXOutline"
+            | "AXTable"
+            | "AXToolbar"
+            | "AXTabGroup"
+            | "AXWebArea"
+            | "AXTextArea"
+            | "AXLayoutArea"
+            | "AXSheet"
+            | "AXDrawer"
+    )
+}
+
+fn collect_ax_boxes(
+    element: CfRef,
+    parent_bounds: Rect,
+    depth: u8,
+    deadline: Instant,
+    out: &mut Vec<Rect>,
+) {
+    if depth > 5 || out.len() >= 18 || Instant::now() >= deadline {
+        return;
+    }
+    if depth > 0 {
+        if let Some(role_val) = ax_attr(element, c"AXRole") {
+            let role = unsafe { text(role_val.0) };
+            if ax_container_role(&role) {
+                if let Some(bounds) = ax_rect(element) {
+                    let inside = bounds.left() >= parent_bounds.left() - 2.0
+                        && bounds.top() >= parent_bounds.top() - 2.0
+                        && bounds.right() <= parent_bounds.right() + 2.0
+                        && bounds.bottom() <= parent_bounds.bottom() + 2.0;
+                    let distinct_from_parent = (parent_bounds.width - bounds.width).abs() >= 16.0
+                        || (parent_bounds.height - bounds.height).abs() >= 16.0;
+                    let duplicate = out.iter().any(|prev| {
+                        (prev.x - bounds.x).abs() < 12.0
+                            && (prev.y - bounds.y).abs() < 12.0
+                            && (prev.width - bounds.width).abs() < 12.0
+                            && (prev.height - bounds.height).abs() < 12.0
+                    });
+                    if inside
+                        && distinct_from_parent
+                        && !duplicate
+                        && bounds.width >= 80.0
+                        && bounds.height >= 48.0
+                    {
+                        out.push(bounds);
+                    }
+                }
+            }
+        }
+    }
+    let Some(children) = ax_attr(element, c"AXChildren") else {
+        return;
+    };
+    let count = unsafe { CFArrayGetCount(children.0) }.min(32);
+    for i in 0..count {
+        if out.len() >= 18 || Instant::now() >= deadline {
+            break;
+        }
+        let child = unsafe { CFArrayGetValueAtIndex(children.0, i) };
+        if !child.is_null() {
+            collect_ax_boxes(child, parent_bounds, depth + 1, deadline, out);
+        }
+    }
+}
+
+fn frontmost_ax_boxes(pid: i64, parent_id: u64, parent_bounds: Rect) -> Vec<Rect> {
+    if unsafe { AXIsProcessTrusted() } == 0 {
+        return Vec::new();
+    }
+    let Some(app) = Owned::new(unsafe { AXUIElementCreateApplication(pid as i32) }) else {
+        return Vec::new();
+    };
+    let Some(win) = ax_attr(app.0, c"AXFocusedWindow").or_else(|| ax_attr(app.0, c"AXMainWindow"))
+    else {
+        return Vec::new();
+    };
+    if let Some(frame) = ax_rect(win.0) {
+        if frame.overlap_area(&parent_bounds) <= 0.0 {
+            return Vec::new();
+        }
+    }
+    let _ = parent_id;
+    let mut boxes = Vec::new();
+    let deadline = Instant::now() + Duration::from_millis(3);
+    collect_ax_boxes(win.0, parent_bounds, 0, deadline, &mut boxes);
+    boxes
+}
+
 fn snapshot_windows(raw: Vec<RawWindow>, displays: &[DisplayInfo]) -> Vec<WindowSnapshot> {
     let own_pid = i64::from(std::process::id());
     let mut regular = HashMap::new();
-    raw.into_iter()
+    let mut front_candidate: Option<(i64, u64, usize, String, Rect)> = None;
+    let mut snapshots: Vec<WindowSnapshot> = raw
+        .into_iter()
         .enumerate()
         .map(|(z_order, window)| {
             let regular_process = is_regular_process(window.pid, &mut regular);
@@ -894,6 +1024,40 @@ fn snapshot_windows(raw: Vec<RawWindow>, displays: &[DisplayInfo]) -> Vec<Window
                 .any(|d| window.bounds.overlap_area(&d.frame) >= d.frame.width * d.frame.height);
             let system_overlay = !regular_process && window.layer > 0 && covers_screen;
             let server_owned = window.owner_name == "Window Server";
+            let is_helper = HELPER_OWNERS.contains(&window.owner_name.as_str());
+            let is_floating_panel = window.layer == FLOATING_WINDOW_LEVEL as i64
+                && !is_helper
+                && !server_owned
+                && !system_overlay
+                && !covers_screen
+                && window.pid != own_pid
+                && window.bounds.width >= pet_core::MIN_BOX_WIDTH
+                && window.bounds.height >= pet_core::MIN_BOX_HEIGHT
+                && window.alpha >= 0.5;
+            let is_desktop_widget = window.layer < 0
+                && matches!(
+                    window.owner_name.as_str(),
+                    "Notification Center" | "알림 센터"
+                )
+                && !covers_screen
+                && window.bounds.width >= 80.0
+                && window.bounds.height >= 50.0
+                && window.alpha >= 0.5;
+            let is_regular_window = regular_process && window.layer == 0 && !is_helper;
+            if front_candidate.is_none()
+                && is_regular_window
+                && window.pid != own_pid
+                && window.bounds.width >= pet_core::MIN_PERCH_WIDTH
+                && window.bounds.height >= pet_core::MIN_PERCH_HEIGHT
+            {
+                front_candidate = Some((
+                    window.pid,
+                    window.id,
+                    z_order,
+                    window.owner_name.clone(),
+                    window.bounds,
+                ));
+            }
             WindowSnapshot {
                 id: window.id,
                 bounds: window.bounds,
@@ -906,14 +1070,40 @@ fn snapshot_windows(raw: Vec<RawWindow>, displays: &[DisplayInfo]) -> Vec<Window
                 is_click_through: server_owned && window.layer != MENU_BAR_LAYER,
                 is_on_current_desktop: true,
                 is_self: window.pid == own_pid,
-                is_regular_app: regular_process
-                    && window.layer == 0
-                    && !HELPER_OWNERS.contains(&window.owner_name.as_str()),
+                is_regular_app: is_regular_window || is_floating_panel || is_desktop_widget,
                 is_cloaked: false,
                 owner_name: window.owner_name,
+                is_box: is_floating_panel || is_desktop_widget,
+                parent_window_id: None,
             }
         })
-        .collect()
+        .collect();
+    if let Some((pid, parent_id, z_order, owner_name, parent_bounds)) = front_candidate {
+        for (idx, bounds) in frontmost_ax_boxes(pid, parent_id, parent_bounds)
+            .into_iter()
+            .enumerate()
+        {
+            snapshots.push(WindowSnapshot {
+                id: (1u64 << 62) | ((parent_id & 0x0fff_ffff) << 12) | (idx as u64 + 1),
+                owner_name: owner_name.clone(),
+                bounds,
+                z_order,
+                is_visible: true,
+                is_minimized: false,
+                is_maximized: false,
+                is_transparent: false,
+                alpha: 1.0,
+                is_click_through: false,
+                is_on_current_desktop: true,
+                is_self: false,
+                is_regular_app: true,
+                is_cloaked: false,
+                is_box: true,
+                parent_window_id: Some(parent_id),
+            });
+        }
+    }
+    snapshots
 }
 
 fn main_display_height() -> f64 {

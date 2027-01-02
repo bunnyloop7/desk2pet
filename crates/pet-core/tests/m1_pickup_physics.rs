@@ -603,3 +603,54 @@ fn multi_segment_hold_stabilizes_head_lags_lower_body_and_reaches_for_ledge() {
         hold.approach_ledge
     );
 }
+
+#[test]
+fn forgiving_drop_snaps_onto_box_slightly_above_paws_and_clings_to_window_side() {
+    let mut sim = Sim::new(
+        21,
+        PetConfig {
+            size_px: 120.0,
+            ..PetConfig::default()
+        },
+    );
+    let mut card = window(42, 0, Rect::new(400.0, 500.0, 220.0, 140.0));
+    card.is_box = true;
+    card.parent_window_id = Some(9);
+    let parent = window(9, 0, Rect::new(200.0, 200.0, 900.0, 650.0));
+    sim.input.windows = Some(vec![parent, card]);
+    sim.tick(16);
+
+    sim.grab(GrabZone::Bottom);
+    let offset_y = sim.out.position.y - sim.input.cursor.y;
+    let offset_x = sim.out.position.x - sim.input.cursor.x;
+    // Lower paws 18px BELOW the box top (y=500 -> y=518) and release gently.
+    for _ in 0..30 {
+        sim.input.cursor.x += (510.0 - offset_x - sim.input.cursor.x) * 0.25;
+        sim.input.cursor.y += (518.0 - offset_y - sim.input.cursor.y) * 0.25;
+        sim.tick(16);
+    }
+    sim.run(200);
+    sim.release();
+    assert!(sim.out.requests.contains(&ShellRequest::WatchWindow(9)));
+    sim.run(1_000);
+    assert!(
+        (sim.out.position.y - 500.0).abs() < 1.5,
+        "expected snap onto box top y=500, got {:?}",
+        sim.out.position
+    );
+    // Moving parent window 9 carries the pet perched on its interior box!
+    let before = sim.out.position;
+    sim.input.targeted_window_events.push((
+        9,
+        TrackedWindowEvent::Moved {
+            dx: 24.0,
+            dy: -10.0,
+            speed_px_s: 120.0,
+        },
+    ));
+    sim.tick(16);
+    assert_eq!(
+        sim.out.position,
+        Point::new(before.x + 24.0, before.y - 10.0)
+    );
+}

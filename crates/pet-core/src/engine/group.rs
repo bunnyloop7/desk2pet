@@ -52,6 +52,18 @@ impl PetGroup {
         &self.pets
     }
 
+    pub fn watched_windows(&self) -> Vec<u64> {
+        let mut ids = Vec::new();
+        for pet in &self.pets {
+            if let Some(perch) = &pet.perch {
+                if !ids.contains(&perch.window_id) {
+                    ids.push(perch.window_id);
+                }
+            }
+        }
+        ids
+    }
+
     pub fn config(&self) -> &PetConfig {
         self.pets[0].config()
     }
@@ -187,7 +199,9 @@ impl PetGroup {
             return;
         }
         let pet = self.pets.pop().unwrap();
-        if pet.perch.is_some() || pet.requests.contains(&ShellRequest::UnwatchWindow) {
+        if (pet.perch.is_some() || pet.requests.contains(&ShellRequest::UnwatchWindow))
+            && self.pets.iter().all(|p| p.perch.is_none())
+        {
             self.pending.push(ShellRequest::UnwatchWindow);
         }
         if pet.hold.is_some() || pet.press.is_some() {
@@ -300,7 +314,6 @@ impl PetGroup {
                     .filter_map(|(j, p)| (j != i).then_some(p))
             };
             let wait = others().filter(|p| p.roaming()).count() >= 2;
-            let busy = others().any(|p| p.perch.is_some());
             let mut destinations = [None; MAX_PETS - 1];
             for (slot, other) in destinations.iter_mut().zip(others()) {
                 *slot = Some(
@@ -321,8 +334,7 @@ impl PetGroup {
             }
             pet.turn.background = i != focus;
             pet.turn.wait = wait;
-            // The shell reports movement deltas for one watched window at a time.
-            pet.turn.window_busy = busy;
+            pet.turn.window_busy = false;
             let mut frame = pet.step_shared(input, &mut cache);
             for request in frame.requests.drain(..) {
                 if !requests.contains(&request) {
@@ -330,6 +342,9 @@ impl PetGroup {
                 }
             }
             pets.push(frame);
+        }
+        if self.pets.iter().any(|p| p.perch.is_some()) {
+            requests.retain(|r| *r != ShellRequest::UnwatchWindow);
         }
         let poll = pets.iter().map(|f| f.cursor_poll_hz).max().unwrap();
         let wake = pets.iter().filter_map(|f| f.next_wake_ms).min();

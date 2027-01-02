@@ -44,6 +44,8 @@ export interface WindowSnapshot {
   is_self: boolean;
   is_regular_app: boolean;
   is_cloaked: boolean;
+  is_box?: boolean;
+  parent_window_id?: number | null;
 }
 
 export const PET_SIZE = { min: 64, max: 320, initial: 85 } as const;
@@ -84,6 +86,7 @@ export interface PetInput {
   events?: InputEvent[];
   windows?: WindowSnapshot[];
   window_events?: WindowEvent[];
+  targeted_window_events?: [number, WindowEvent][];
   active_window?: Rect | null;
   pointed_box?: Rect;
   displays_changed?: DisplayInfo[];
@@ -140,6 +143,7 @@ export interface Rendered {
     contact?: 'push' | 'traverse';
     grab_zone: GrabZone | null;
     inspection?: [Point, number];
+    watched_windows?: number[];
     surfaces: { window_id: number | null; kind: string; span_start: number; span_end: number; anchor_coord: number }[];
   };
 }

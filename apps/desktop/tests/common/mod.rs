@@ -73,6 +73,8 @@ pub fn window(id: u64, owner: &str, bounds: Rect) -> WindowSnapshot {
         is_self: false,
         is_regular_app: true,
         is_cloaked: false,
+        is_box: false,
+        parent_window_id: None,
     }
 }
 

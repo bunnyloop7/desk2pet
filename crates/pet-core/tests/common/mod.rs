@@ -42,6 +42,8 @@ pub fn window(id: u64, z_order: usize, bounds: Rect) -> WindowSnapshot {
         is_self: false,
         is_regular_app: true,
         is_cloaked: false,
+        is_box: false,
+        parent_window_id: None,
     }
 }
 
@@ -77,6 +79,7 @@ impl Sim {
         self.input.events.clear();
         self.input.commands.clear();
         self.input.window_events.clear();
+        self.input.targeted_window_events.clear();
         self.input.windows = None;
         self.input.fullscreen = None;
         self.input.displays_changed = None;
