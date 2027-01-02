@@ -505,10 +505,10 @@ impl Painter<'_> {
             }
             PetLook::Pearl => {
                 shapes.push(self.ellipse(
-                    -rx * 0.68,
-                    0.0,
-                    rx * 0.20,
-                    ry * 0.78,
+                    -rx * 0.08,
+                    -ry * 0.62,
+                    rx * 0.62,
+                    ry * 0.20,
                     Self::flat(c.accent),
                 ));
             }

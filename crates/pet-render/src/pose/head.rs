@@ -709,10 +709,10 @@ impl Painter<'_> {
             if self.design == PetLook::Panda {
                 shapes.push(ShapePrimitive::Ellipse {
                     cx: (x * self.size),
-                    cy: ((y + 0.008) * self.size),
-                    rx: (0.072 * foreshorten * self.size),
-                    ry: (0.056 * self.size),
-                    rotation: side * -0.26,
+                    cy: ((y + 0.010) * self.size),
+                    rx: (0.068 * foreshorten * self.size),
+                    ry: (0.058 * self.size),
+                    rotation: side * -0.32,
                     style: Self::flat(c.accent),
                 });
             }
@@ -728,7 +728,12 @@ impl Painter<'_> {
             if alpha > 0.0 {
                 let pupil_x = x + w * (self.eyes.x * 0.18 + 0.07 * turn);
                 let pupil_y = y + h * self.eyes.y * 0.16;
-                shapes.push(self.ellipse(x, y, w, h, Self::flat(c.eyes.fade(alpha))));
+                let rim = if self.design == PetLook::Panda {
+                    0.82
+                } else {
+                    1.0
+                };
+                shapes.push(self.ellipse(x, y, w * rim, h * rim, Self::flat(c.eyes.fade(alpha))));
                 shapes.push(self.ellipse(
                     pupil_x,
                     pupil_y,
@@ -969,9 +974,9 @@ impl Painter<'_> {
         match self.emote {
             pet_core::Emote::Heart(t) if (0.0..=1.0).contains(&t) => {
                 let fade = (t * PI).sin().max(0.0);
-                let lift = -0.145 - 0.055 * t;
-                let hx = 0.095 + 0.018 * (t * TAU).sin();
-                let s = 0.024 * (0.75 + 0.35 * fade);
+                let lift = -0.195 - 0.045 * t;
+                let hx = 0.135 + 0.018 * (t * TAU).sin();
+                let s = 0.025 * (0.75 + 0.35 * fade);
                 let heart = Self::flat(Color::rgb(0xf26f82).fade(0.88 * fade));
                 shapes.push(self.ellipse(hx - s * 0.52, lift, s * 0.58, s * 0.56, heart));
                 shapes.push(self.ellipse(hx + s * 0.52, lift, s * 0.58, s * 0.56, heart));
