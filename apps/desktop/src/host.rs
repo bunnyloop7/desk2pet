@@ -569,10 +569,14 @@ impl<B: PlatformBackend> DesktopHost<B> {
         if self.typed(cursor) && gathered.events.is_empty() {
             gathered.events.push(InputEvent::KeyActivity);
         }
+        let mut desktop_icons = Vec::new();
         let windows = (self.windows_wanted && self.visible).then(|| {
             self.windows_wanted = false;
             self.menus_dirty = true;
             self.windows = self.backend.query_windows();
+            if self.backend.platform() == PlatformConvention::Windows {
+                desktop_icons = self.backend.query_desktop_icons();
+            }
             self.windows.clone()
         });
         self.poll_watches(now, &mut gathered.targeted_window_events);
@@ -593,6 +597,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
             input_lost: gathered.input_lost,
             events: gathered.events,
             windows,
+            desktop_icons,
             window_events: gathered.window_events,
             targeted_window_events: gathered.targeted_window_events,
             active_window: self.active_window,

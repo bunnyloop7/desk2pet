@@ -123,6 +123,9 @@ pub trait PlatformBackend {
     fn supports_capture_exclusion(&self) -> bool;
     fn query_displays(&mut self) -> Vec<DisplayInfo>;
     fn query_windows(&mut self) -> Vec<WindowSnapshot>;
+    fn query_desktop_icons(&mut self) -> Vec<Rect> {
+        Vec::new()
+    }
     fn query_single_window(&mut self, window_id: u64) -> Option<Rect>;
     fn query_cursor_and_modifiers(&mut self) -> CursorSample;
     fn register_hotkeys(

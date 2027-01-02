@@ -382,3 +382,89 @@ fn interior_boxes_inside_maximized_windows_and_side_docks_are_perchable() {
             && s.span_end == 60.0
     }));
 }
+
+#[test]
+fn desktop_icons_respect_windows_only_occlusion_negative_monitors_and_dpi() {
+    use pet_core::{
+        build_desktop_icon_surfaces, logical_frames, physical_to_logical, DisplayInfo,
+        PhysicalDisplay,
+    };
+
+    let left_secondary = DisplayInfo {
+        display_id: "left".to_string(),
+        frame: Rect::new(-1920.0, 0.0, 1920.0, 1080.0),
+        work_area: Rect::new(-1920.0, 0.0, 1920.0, 1040.0),
+        dock_rect: None,
+        scale_factor: 1.5,
+        refresh_hz: 60.0,
+        is_primary: false,
+        notch_inset_top: 0.0,
+    };
+    let primary = main_display();
+    let displays = [left_secondary, primary];
+
+    let icons = [
+        // Exposed icon on negative-coordinate secondary monitor.
+        Rect::new(-1800.0, 320.0, 64.0, 72.0),
+        // Icon on primary monitor covered by an open window.
+        Rect::new(300.0, 400.0, 64.0, 72.0),
+        // Exposed icon on primary monitor.
+        Rect::new(900.0, 420.0, 64.0, 72.0),
+        // Tiny invalid icon filtered out.
+        Rect::new(1000.0, 420.0, 12.0, 12.0),
+    ];
+    let covering = window(42, 0, Rect::new(200.0, 250.0, 300.0, 300.0));
+
+    // macOS never builds desktop icon perches.
+    assert!(build_desktop_icon_surfaces(
+        &icons,
+        std::slice::from_ref(&covering),
+        &displays,
+        &config(PlatformConvention::MacOs),
+    )
+    .is_empty());
+
+    // Empty icon list (hidden desktop icons) produces zero surfaces.
+    assert!(build_desktop_icon_surfaces(
+        &[],
+        std::slice::from_ref(&covering),
+        &displays,
+        &config(PlatformConvention::Windows),
+    )
+    .is_empty());
+
+    // Windows exposes negative-coordinate & unoccluded primary icons, excludes covered & tiny ones.
+    let built = build_desktop_icon_surfaces(
+        &icons,
+        &[covering],
+        &displays,
+        &config(PlatformConvention::Windows),
+    );
+    assert_eq!(built.len(), 2);
+    assert!(built.iter().all(|s| s.kind == SurfaceKind::DesktopIcon));
+    assert!(built
+        .iter()
+        .any(|s| (s.span_start - (-1800.0)).abs() < 1.0 && (s.anchor_coord - 320.0).abs() < 1.0));
+    assert!(built
+        .iter()
+        .any(|s| (s.span_start - 900.0).abs() < 1.0 && (s.anchor_coord - 420.0).abs() < 1.0));
+
+    // Mixed-DPI physical icon conversion keeps logical coordinates aligned.
+    let phys = [
+        PhysicalDisplay {
+            frame: Rect::new(0.0, 0.0, 3840.0, 2160.0),
+            scale_factor: 2.0,
+            is_primary: true,
+        },
+        PhysicalDisplay {
+            frame: Rect::new(3840.0, 0.0, 1920.0, 1080.0),
+            scale_factor: 1.0,
+            is_primary: false,
+        },
+    ];
+    let logical = logical_frames(&phys);
+    let icon_phys = Rect::new(4000.0, 300.0, 64.0, 72.0);
+    let icon_log = physical_to_logical(&icon_phys, &phys, &logical);
+    assert!((icon_log.x - (1920.0 + 160.0)).abs() < 1.0);
+    assert!((icon_log.width - 64.0).abs() < 1.0);
+}

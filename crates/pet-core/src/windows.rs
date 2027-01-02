@@ -59,6 +59,7 @@ pub enum SurfaceKind {
     WindowLeft,
     WindowRight,
     TaskbarOrDock,
+    DesktopIcon,
     ScreenEdge,
 }
 
@@ -104,9 +105,10 @@ impl PerchSurface {
     pub fn nearest_point(&self, point: Point) -> Point {
         let along = |value: f32| value.max(self.span_start).min(self.span_end);
         match self.kind {
-            SurfaceKind::WindowTop | SurfaceKind::WindowBottom | SurfaceKind::TaskbarOrDock => {
-                Point::new(along(point.x), self.anchor_coord)
-            }
+            SurfaceKind::WindowTop
+            | SurfaceKind::WindowBottom
+            | SurfaceKind::TaskbarOrDock
+            | SurfaceKind::DesktopIcon => Point::new(along(point.x), self.anchor_coord),
             SurfaceKind::WindowLeft | SurfaceKind::WindowRight | SurfaceKind::ScreenEdge => {
                 Point::new(self.anchor_coord, along(point.y))
             }
@@ -396,6 +398,69 @@ fn push_display_edges(
         };
         push_exposed(surfaces, side, &seams, config);
     }
+}
+
+pub const MIN_DESKTOP_ICON_PX: f32 = 28.0;
+pub const MAX_DESKTOP_ICON_PX: f32 = 240.0;
+
+pub fn build_desktop_icon_surfaces(
+    icons: &[Rect],
+    windows: &[WindowSnapshot],
+    displays: &[DisplayInfo],
+    config: &PerchConfig,
+) -> Vec<PerchSurface> {
+    if config.convention != PlatformConvention::Windows || icons.is_empty() {
+        return Vec::new();
+    }
+    let occluders: Vec<Rect> = windows
+        .iter()
+        .filter(|w| occludes(w))
+        .map(|w| w.bounds)
+        .collect();
+    let icon_config = PerchConfig {
+        min_span_px: MIN_DESKTOP_ICON_PX,
+        ..*config
+    };
+    let mut surfaces = Vec::new();
+    for &icon in icons {
+        if !(MIN_DESKTOP_ICON_PX..=MAX_DESKTOP_ICON_PX).contains(&icon.width)
+            || !(MIN_DESKTOP_ICON_PX..=MAX_DESKTOP_ICON_PX).contains(&icon.height)
+        {
+            continue;
+        }
+        let Some(display) = displays.iter().find(|d| {
+            let a = d.work_area;
+            icon.center().x >= a.left()
+                && icon.center().x <= a.right()
+                && icon.top() >= a.top()
+                && icon.top() < a.bottom()
+        }) else {
+            continue;
+        };
+        let area = display.work_area;
+        let top = icon.top();
+        let above = top - area.top();
+        if above < icon_config.pet_loaf_height {
+            continue;
+        }
+        let horizontal = (icon.left().max(area.left()), icon.right().min(area.right()));
+        // Any visible top-level window overlapping the icon's top edge or headroom hides the icon.
+        let blockers: Vec<(f32, f32)> = occluders
+            .iter()
+            .filter(|o| o.top() <= top && top < o.bottom())
+            .map(|o| (o.left(), o.right()))
+            .collect();
+        let edge = Edge {
+            window_id: None,
+            kind: SurfaceKind::DesktopIcon,
+            start: horizontal.0,
+            end: horizontal.1,
+            anchor: top,
+            headroom: above,
+        };
+        push_exposed(&mut surfaces, edge, &blockers, &icon_config);
+    }
+    surfaces
 }
 
 pub fn build_perch_surfaces(

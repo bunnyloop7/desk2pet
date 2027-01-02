@@ -1825,3 +1825,28 @@ fn sprite_pack_loads_ignores_scripts_persists_and_handles_broken_packs() {
         assert!(restored.host.sprite_pack_report().is_some());
     }
 }
+
+#[test]
+fn desktop_icons_are_queried_only_on_windows_during_window_refresh() {
+    for platform in [MAC, WINDOWS] {
+        let dir = TempDir::new("desktop-icon-query");
+        let mut backend = mock(platform);
+        backend.desktop_icons = vec![Rect::new(400.0, 420.0, 64.0, 72.0)];
+        let mut rig = Rig::start(&dir, backend);
+        rig.tick(16);
+        rig.send(PlatformEvent::SleepResumed);
+        rig.run(2_500);
+        if platform == WINDOWS {
+            assert!(
+                rig.host.backend().desktop_icon_queries > 0,
+                "Windows queries desktop icons alongside window refresh"
+            );
+        } else {
+            assert_eq!(
+                rig.host.backend().desktop_icon_queries,
+                0,
+                "macOS never queries desktop icons"
+            );
+        }
+    }
+}

@@ -10,6 +10,8 @@ pub struct MockBackend {
     pub convention: PlatformConvention,
     pub displays: Vec<DisplayInfo>,
     pub windows: Vec<WindowSnapshot>,
+    pub desktop_icons: Vec<Rect>,
+    pub desktop_icon_queries: u32,
     pub cursor: CursorSample,
     pub events: Vec<PlatformEvent>,
     pub hotkey_result: HotkeyRegistrationResult,
@@ -37,6 +39,8 @@ impl MockBackend {
             convention,
             displays: Vec::new(),
             windows: Vec::new(),
+            desktop_icons: Vec::new(),
+            desktop_icon_queries: 0,
             cursor: CursorSample::default(),
             events: Vec::new(),
             hotkey_result: HotkeyRegistrationResult::default(),
@@ -75,6 +79,11 @@ impl PlatformBackend for MockBackend {
 
     fn query_windows(&mut self) -> Vec<WindowSnapshot> {
         self.windows.clone()
+    }
+
+    fn query_desktop_icons(&mut self) -> Vec<Rect> {
+        self.desktop_icon_queries += 1;
+        self.desktop_icons.clone()
     }
 
     fn query_single_window(&mut self, window_id: u64) -> Option<Rect> {

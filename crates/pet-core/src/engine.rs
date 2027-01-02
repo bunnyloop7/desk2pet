@@ -30,8 +30,8 @@ use crate::physics::{
 };
 use crate::variation::{MotionVariant, Repertoire};
 use crate::windows::{
-    build_perch_surfaces, score_surfaces, PerchConfig, PerchSurface, SurfaceKind, WindowSnapshot,
-    MIN_BOX_HEIGHT, MIN_BOX_WIDTH, MIN_PERCH_HEIGHT, MIN_PERCH_WIDTH,
+    build_desktop_icon_surfaces, build_perch_surfaces, score_surfaces, PerchConfig, PerchSurface,
+    SurfaceKind, WindowSnapshot, MIN_BOX_HEIGHT, MIN_BOX_WIDTH, MIN_PERCH_HEIGHT, MIN_PERCH_WIDTH,
 };
 
 pub const FRAME_MS: u64 = 16;
@@ -263,6 +263,7 @@ pub struct PetInput {
     pub input_lost: bool,
     pub events: Vec<InputEvent>,
     pub windows: Option<Vec<WindowSnapshot>>,
+    pub desktop_icons: Vec<Rect>,
     pub window_events: Vec<TrackedWindowEvent>,
     pub targeted_window_events: Vec<(u64, TrackedWindowEvent)>,
     pub active_window: Option<Rect>,
@@ -1070,7 +1071,7 @@ impl PetEngine {
         let mut best = (floor - pos.y).abs();
         for s in self.surfaces.iter() {
             match s.kind {
-                SurfaceKind::WindowTop | SurfaceKind::TaskbarOrDock => {
+                SurfaceKind::WindowTop | SurfaceKind::TaskbarOrDock | SurfaceKind::DesktopIcon => {
                     if (s.span_start - 16.0..=s.span_end + 16.0).contains(&pos.x) {
                         let dy = s.anchor_coord - pos.y;
                         if (-24.0..=64.0).contains(&dy) {
@@ -1106,8 +1107,10 @@ impl PetEngine {
             .surfaces
             .iter()
             .filter(|s| {
-                matches!(s.kind, SurfaceKind::WindowTop | SurfaceKind::TaskbarOrDock)
-                    && (s.window_id.is_none() || !self.turn.window_busy)
+                matches!(
+                    s.kind,
+                    SurfaceKind::WindowTop | SurfaceKind::TaskbarOrDock | SurfaceKind::DesktopIcon
+                ) && (s.window_id.is_none() || !self.turn.window_busy)
             })
             .filter(|s| (s.span_start..=s.span_end).contains(&from.x))
             .filter(|s| s.anchor_coord >= from.y - 1.0 && s.anchor_coord < floor)
@@ -1125,8 +1128,10 @@ impl PetEngine {
             .surfaces
             .iter()
             .filter(|s| {
-                matches!(s.kind, SurfaceKind::WindowTop | SurfaceKind::TaskbarOrDock)
-                    && (s.window_id.is_none() || !self.turn.window_busy)
+                matches!(
+                    s.kind,
+                    SurfaceKind::WindowTop | SurfaceKind::TaskbarOrDock | SurfaceKind::DesktopIcon
+                ) && (s.window_id.is_none() || !self.turn.window_busy)
             })
             .filter(|s| (s.span_start - 12.0..=s.span_end + 12.0).contains(&from.x))
             .filter(|s| (s.anchor_coord - from.y).abs() <= DROP_SNAP_PX)
@@ -2310,15 +2315,23 @@ impl PetEngine {
             let scene = cache.get_or_insert_with(|| {
                 let size = self.config.size_px;
                 let perch = PerchConfig::new(size, size * 0.8, size * 0.5, self.config.convention);
-                WindowCache {
-                    windows: Arc::from(windows.as_slice()),
-                    surfaces: build_perch_surfaces(
+                let mut surfaces = build_perch_surfaces(
+                    windows,
+                    self.allowed_displays(),
+                    &self.config.excluded_apps,
+                    &perch,
+                );
+                if !input.desktop_icons.is_empty() {
+                    surfaces.extend(build_desktop_icon_surfaces(
+                        &input.desktop_icons,
                         windows,
                         self.allowed_displays(),
-                        &self.config.excluded_apps,
                         &perch,
-                    )
-                    .into(),
+                    ));
+                }
+                WindowCache {
+                    windows: Arc::from(windows.as_slice()),
+                    surfaces: surfaces.into(),
                 }
             });
             self.windows = scene.windows.clone();
@@ -2343,8 +2356,10 @@ impl PetEngine {
             .surfaces
             .iter()
             .filter(|s| {
-                matches!(s.kind, SurfaceKind::WindowTop | SurfaceKind::TaskbarOrDock)
-                    && (s.window_id != current || current.is_none())
+                matches!(
+                    s.kind,
+                    SurfaceKind::WindowTop | SurfaceKind::TaskbarOrDock | SurfaceKind::DesktopIcon
+                ) && (s.window_id != current || current.is_none())
                     && (s.anchor_coord - self.position.y).abs() > self.config.size_px * 0.20
             })
             .cloned()
@@ -2378,7 +2393,20 @@ impl PetEngine {
         let perch = window.map(Perch::from_window);
         let side = if to.x < self.position.x { -1.0 } else { 1.0 };
         let focus = Point::new(to.x + side * self.config.size_px * 0.28, to.y + 15.0);
+        let is_icon = edge.kind == SurfaceKind::DesktopIcon;
         self.visit(to, focus, perch, false);
+        if is_icon && !self.config.reduced_motion {
+            self.queue.push_back(Step::still(
+                ActionKind::PawTap,
+                InterruptPriority::Autonomous,
+                550,
+            ));
+            self.queue.push_back(Step::still(
+                ActionKind::Sit,
+                InterruptPriority::Autonomous,
+                2_500,
+            ));
+        }
     }
 
     fn fit_perch(&self, bounds: Rect, x: f32, is_box: bool) -> Option<(Point, bool)> {
