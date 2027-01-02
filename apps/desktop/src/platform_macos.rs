@@ -1597,7 +1597,11 @@ impl PlatformBackend for MacBackend {
 
         let side = raster_side(frame.size_px, scale);
         let mut rect = picture_rect(output.position, frame.size_px);
-        let offset = if output.action.is_stride_locked() {
+        let subpixel = output.action.is_stride_locked()
+            || output.hold.is_some()
+            || output.action.is_movement()
+            || output.blend.is_some();
+        let offset = if subpixel {
             let (origin, offset) = snap_picture(Point::new(rect.x, rect.y), scale);
             rect.x = origin.x;
             rect.y = origin.y;
@@ -1835,6 +1839,13 @@ impl NativeShell for MacBackend {
 
     fn cursor_poll_hz(&self) -> u16 {
         self.poll_hz
+    }
+
+    fn max_refresh_hz(&self) -> f32 {
+        self.displays
+            .iter()
+            .map(|d| d.refresh_hz)
+            .fold(60.0_f32, f32::max)
     }
 
     fn next_check_in(&self) -> Option<Duration> {

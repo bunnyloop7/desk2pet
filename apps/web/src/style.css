@@ -192,10 +192,17 @@ textarea:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 
 }
 #friends { font-weight: 600; }
 #pet-count { color: var(--muted); font-size: 11px; }
-#friend-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-#friend-actions button { padding: 9px 3px; border: 1px solid var(--line); border-radius: 10px; }
+#friend-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 6px; margin-bottom: 10px; }
+#friend-actions button { padding: 7px 6px; border: 1px solid var(--line); border-radius: 10px; font-size: 12px; }
 #remove-friend { color: #8d4a27; }
-#add-label { margin: 14px 6px 10px; color: var(--muted); }
+#roster-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 4px 12px; padding: 8px 10px; background: #f8f4ed; border: 1px solid var(--line); border-radius: 12px; }
+.roster-heading { font-size: 11px; color: var(--muted); font-weight: 600; margin-right: 2px; }
+#roster-strip { display: flex; flex-wrap: wrap; gap: 5px; }
+.roster-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; font-size: 12px; }
+.roster-chip.primary { background: #fbeadd; border-color: var(--accent); color: #8d4a27; font-weight: 600; }
+.chip-remove { padding: 0 3px; border-radius: 50%; line-height: 1.1; color: var(--muted); font-size: 13px; }
+.chip-remove:hover { background: var(--accent-soft); color: #8d4a27; }
+#add-label { margin: 8px 6px 10px; color: var(--muted); font-size: 12px; }
 #current-pet { width: 26px; height: 26px; }
 .size-control { gap: 7px; padding-inline: 9px; }
 .size-control label { font-size: 12px; color: var(--muted); }
@@ -219,8 +226,10 @@ textarea:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 
 #pet-title { margin: 0; font-size: 18px; letter-spacing: -0.02em; }
 #close-picker { font-size: 21px; line-height: 1; width: 32px; height: 32px; border-radius: 50%; color: var(--muted); }
 #pet-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-#pet-grid button {
+.pet-card { position: relative; }
+.pet-pick {
   position: relative;
+  width: 100%;
   display: grid;
   justify-items: center;
   gap: 6px;
@@ -230,23 +239,39 @@ textarea:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 
   border: 2px solid transparent;
 }
 #pet-grid canvas { width: min(100%, 88px, 14dvh); height: auto; }
-#pet-grid button:hover { background: #eee9e2; }
-#pet-grid button[aria-pressed="true"] { border-color: var(--accent); background: #fbeadd; }
-#pet-grid button[aria-pressed="true"]::after {
-  content: '✓' / '';
+.pet-pick:hover { background: #eee9e2; }
+.pet-pick[aria-pressed="true"] { border-color: var(--accent); background: #fbeadd; }
+.card-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 0 6px;
+  line-height: 18px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: white;
+  font-size: 11px;
+  font-weight: 600;
+  pointer-events: none;
+}
+.card-add {
   position: absolute;
   top: 6px;
   right: 6px;
-  width: 18px;
-  line-height: 18px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  line-height: 20px;
   border-radius: 50%;
-  background: var(--accent);
-  color: white;
-  font-size: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 700;
 }
+.card-add:not(:disabled):hover { background: var(--accent); border-color: var(--accent); color: white; }
 @media (prefers-reduced-motion: no-preference) {
   #pet-grid canvas { transition: transform 180ms ease-out; }
-  #pet-grid button:is(:hover, :focus-visible) canvas { transform: translateY(-3px); }
+  .pet-pick:is(:hover, :focus-visible) canvas { transform: translateY(-3px); }
 }
 @media (max-width: 420px) {
   .picker-content { padding: 12px; }

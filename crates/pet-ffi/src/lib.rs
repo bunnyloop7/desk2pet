@@ -398,18 +398,29 @@ pub unsafe extern "C" fn d2p_engine_update_config_json(
     };
     catch_unwind(AssertUnwindSafe(|| match parse_config(json) {
         Some(config) => {
-            let shared = handle
-                .friends
-                .iter()
-                .zip(&config.friends)
-                .take_while(|(a, b)| a == b)
-                .count();
-            for _ in shared..handle.friends.len() {
-                handle.engine.remove_last();
-            }
-            handle.engine.set_config(config.pet);
-            for look in &config.friends[shared..] {
-                handle.engine.add(look.species());
+            let removed_idx = (config.friends.len() + 1 == handle.friends.len()).then(|| {
+                (0..handle.friends.len()).find(|&idx| {
+                    handle.friends[..idx] == config.friends[..idx]
+                        && handle.friends[idx + 1..] == config.friends[idx..]
+                })
+            });
+            if let Some(Some(idx)) = removed_idx {
+                handle.engine.remove_at(idx + 1);
+                handle.engine.set_config(config.pet);
+            } else {
+                let shared = handle
+                    .friends
+                    .iter()
+                    .zip(&config.friends)
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                for _ in shared..handle.friends.len() {
+                    handle.engine.remove_last();
+                }
+                handle.engine.set_config(config.pet);
+                for look in &config.friends[shared..] {
+                    handle.engine.add(look.species());
+                }
             }
             handle.friends = config.friends;
             handle.look = config.look;

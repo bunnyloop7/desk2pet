@@ -1,13 +1,14 @@
 use super::*;
 use crate::PetSpecies;
 
-pub const MAX_PETS: usize = 5;
+pub const MAX_PETS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub enum Together {
     Sit,
     Look,
     Sleep,
+    FollowTrain,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -194,11 +195,11 @@ impl PetGroup {
         true
     }
 
-    pub fn remove_last(&mut self) {
-        if self.pets.len() == 1 {
-            return;
+    pub fn remove_at(&mut self, index: usize) -> bool {
+        if index == 0 || index >= self.pets.len() {
+            return false;
         }
-        let pet = self.pets.pop().unwrap();
+        let pet = self.pets.remove(index);
         if (pet.perch.is_some() || pet.requests.contains(&ShellRequest::UnwatchWindow))
             && self.pets.iter().all(|p| p.perch.is_none())
         {
@@ -211,6 +212,13 @@ impl PetGroup {
         for pet in &mut self.pets {
             pet.turn.partner = None;
         }
+        true
+    }
+
+    pub fn remove_last(&mut self) {
+        if self.pets.len() > 1 {
+            self.remove_at(self.pets.len() - 1);
+        }
     }
 
     pub fn gather(&mut self, kind: Together) {
@@ -222,13 +230,19 @@ impl PetGroup {
         let size = first.config.size_px;
         let n = self.pets.len();
         let room = (area.width - size).max(0.);
-        let gap = row_gap(size, room, n, kind == Together::Sleep);
+        let gap = if kind == Together::FollowTrain {
+            (size * 0.72).min(room / (n - 1) as f32)
+        } else {
+            row_gap(size, room, n, kind == Together::Sleep)
+        };
         let width = gap * (n - 1) as f32;
         let left = area.left() + size.min(area.width) * 0.5;
         let start = left + (at.x - width * 0.5 - left).clamp(0., (room - width).max(0.));
         let point = |i: usize| Point::new(start + gap * i as f32, area.bottom());
         for (i, pet) in self.pets.iter_mut().enumerate() {
-            let other = if i % 2 == 0 && i + 1 < n {
+            let other = if kind == Together::FollowTrain {
+                i.saturating_sub(1)
+            } else if i % 2 == 0 && i + 1 < n {
                 i + 1
             } else {
                 i - 1
@@ -407,16 +421,22 @@ impl PetEngine {
             Together::Sit => (ActionKind::Sit, 15_000),
             Together::Look => (ActionKind::LookAt, 8_000),
             Together::Sleep => (ActionKind::Sleep, 120_000),
+            Together::FollowTrain => (ActionKind::Sit, 15_000),
         };
         let mut plan = Vec::new();
         if self.config.reduced_motion {
             self.position = to;
         } else if self.position.distance_to(to) > 1.0 {
-            plan.push(self.hurry(ActionKind::Run, priority, to, 300, 2_000));
+            let gait = if kind == Together::FollowTrain {
+                ActionKind::Walk
+            } else {
+                ActionKind::Run
+            };
+            plan.push(self.hurry(gait, priority, to, 300, 2_000));
         }
         plan.push(Step::still(act, priority, ms));
         self.force(plan);
-        if kind != Together::Sit {
+        if kind != Together::Sit && (kind != Together::FollowTrain || to != other) {
             self.turn.partner = Some(Point::new(other.x, other.y - self.config.size_px * 0.56));
         }
     }

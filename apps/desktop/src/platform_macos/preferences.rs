@@ -5,7 +5,7 @@ use crate::store::{MAX_SLIDER_SIZE, MIN_SLIDER_SIZE};
 const WIDTH: f64 = 460.0;
 const FIRST_PET: isize = 500;
 const GALLERY: f64 = 104.0;
-const HEIGHT: f64 = 494.0 + GALLERY;
+const HEIGHT: f64 = 630.0 + GALLERY;
 
 fn rect(x: f64, top: f64, width: f64, height: f64) -> CgRect {
     CgRect {
@@ -306,15 +306,16 @@ impl Preferences {
                 }
                 msg!(popup, c"release"; ());
             }
+            let footer_y = 84.0 + form.rows.len() as f64 * 33.5 + GALLERY;
             label(
                 view,
-                rect(26.0, 420.0 + GALLERY, 410.0, 22.0),
+                rect(26.0, footer_y, 410.0, 22.0),
                 &form.shortcuts,
                 false,
             );
             label(
                 view,
-                rect(26.0, 446.0 + GALLERY, 410.0, 42.0),
+                rect(26.0, footer_y + 26.0, 410.0, 42.0),
                 &form.notice,
                 false,
             );

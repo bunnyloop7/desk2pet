@@ -62,6 +62,7 @@ impl SettingsForm {
 
     pub(crate) fn new(
         settings: &AppSettings,
+        friends: &[pet_render::PetLook],
         tray: Vec<MenuItem>,
         shortcuts: (Option<&str>, Option<&str>),
         showing_guide: bool,
@@ -87,23 +88,23 @@ impl SettingsForm {
             };
             rows.push(Row::new(&group.label, group.children, &fallback));
         }
-        let mut toggle = |key, on, action: fn(bool) -> MenuAction| {
+        let toggle = |key, on, action: fn(bool) -> MenuAction| {
             let choices = [(Message::Off, false), (Message::On, true)]
                 .into_iter()
                 .map(|(key, value)| MenuItem::choice(label(key), action(value), value == on))
                 .collect();
-            rows.push(Row::new(label(key), choices, ""));
+            Row::new(label(key), choices, "")
         };
-        toggle(
+        rows.push(toggle(
             Message::ShiftTouch,
             settings.pet.modifier_override_enabled,
             MenuAction::SetModifier,
-        );
-        toggle(
+        ));
+        rows.push(toggle(
             Message::ReduceMotion,
             settings.pet.reduced_motion,
             MenuAction::SetReducedMotion,
-        );
+        ));
         rows.push(Row::new(
             label(Message::ClickThrough),
             vec![
@@ -119,6 +120,67 @@ impl SettingsForm {
                 ),
             ],
             "",
+        ));
+        rows.push(toggle(
+            Message::DirectGrab,
+            settings.pet.direct_grab,
+            MenuAction::SetDirectGrab,
+        ));
+        rows.push(toggle(
+            Message::UncappedHighRefresh,
+            settings.uncapped_high_refresh,
+            MenuAction::SetHighRefresh,
+        ));
+        let count = friends.len() + 1;
+        let primary = pet_render::PetLook::resolve(settings.pet.species, settings.look);
+        let add_choices: Vec<MenuItem> = if count < pet_core::MAX_PETS {
+            pet_render::PetLook::ALL
+                .into_iter()
+                .map(|look| {
+                    let copies = usize::from(primary == look)
+                        + friends.iter().filter(|&&f| f == look).count();
+                    let name = crate::menu::look_name(settings.locale, look);
+                    let item_label = if copies > 0 {
+                        format!("{name} ×{copies}")
+                    } else {
+                        name.to_string()
+                    };
+                    MenuItem::choice(item_label, MenuAction::AddFriend(look), false)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let add_prompt = format!("{count}/{}", pet_core::MAX_PETS);
+        rows.push(Row::new(
+            label(Message::AddFriend),
+            add_choices,
+            &add_prompt,
+        ));
+        let friend_choices: Vec<MenuItem> = friends
+            .iter()
+            .enumerate()
+            .map(|(idx, &look)| {
+                MenuItem::choice(
+                    format!(
+                        "#{} {} ×",
+                        idx + 2,
+                        crate::menu::look_name(settings.locale, look)
+                    ),
+                    MenuAction::RemoveFriendAt(idx),
+                    false,
+                )
+            })
+            .collect();
+        let friend_prompt = if friends.is_empty() {
+            label(Message::NoFriends).to_string()
+        } else {
+            format!("{count}/{}", pet_core::MAX_PETS)
+        };
+        rows.push(Row::new(
+            label(Message::ManageFriends),
+            friend_choices,
+            &friend_prompt,
         ));
         let excluded = &settings.pet.excluded_apps;
         let prompt = if excluded.is_empty() {

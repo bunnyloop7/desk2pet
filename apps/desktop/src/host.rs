@@ -219,11 +219,22 @@ impl<B: PlatformBackend> DesktopHost<B> {
         }
         let environment = backend.query_environment();
         let displays = backend.query_displays();
-        let engine = PetGroup::new(
+        let mut engine = PetGroup::new(
             settings.pet_seed,
             engine_config(&settings.pet, environment),
             displays.clone(),
         );
+        let mut friends = Vec::new();
+        for &look in settings
+            .friends
+            .iter()
+            .take(pet_core::MAX_PETS.saturating_sub(1))
+        {
+            if backend.resize_group(friends.len() + 2) && engine.add(look.species()) {
+                friends.push(look);
+            }
+        }
+        let still = vec![None; friends.len() + 1];
         let startup_commands = settings
             .timed_hide_until_unix_ms
             .map(|_| PetCommand::HideFor(None))
@@ -234,8 +245,8 @@ impl<B: PlatformBackend> DesktopHost<B> {
             backend,
             engine,
             appearance: PetAppearance::default(),
-            still: vec![None],
-            friends: vec![],
+            still,
+            friends,
             menus_dirty: true,
             store,
             summon_shortcut: settings.summon_shortcut.clone(),
@@ -373,7 +384,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
             .map_or(items.len(), |i| i + 1);
         items.splice(
             index..index,
-            crate::menu::friend_menu(&self.settings, self.friends.len() + 1),
+            crate::menu::friend_menu(&self.settings, &self.friends),
         );
     }
 
@@ -624,6 +635,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
             self.backend
                 .sync_settings(crate::settings::SettingsForm::new(
                     &self.settings,
+                    &self.friends,
                     self.tray_menu(clock),
                     self.shortcuts(),
                     self.onboarding_pending(),
@@ -728,7 +740,8 @@ impl<B: PlatformBackend> DesktopHost<B> {
                 {
                     self.friends.push(look);
                     self.still.push(None);
-                    self.menus_dirty = true;
+                    self.settings.friends = self.friends.clone();
+                    self.persist();
                 }
                 return;
             }
@@ -737,7 +750,18 @@ impl<B: PlatformBackend> DesktopHost<B> {
                     self.engine.remove_last();
                     self.still.pop();
                     self.backend.resize_group(self.friends.len() + 1);
-                    self.menus_dirty = true;
+                    self.settings.friends = self.friends.clone();
+                    self.persist();
+                }
+                return;
+            }
+            MenuAction::RemoveFriendAt(idx) => {
+                if idx < self.friends.len() && self.engine.remove_at(idx + 1) {
+                    self.friends.remove(idx);
+                    self.still.remove(idx + 1);
+                    self.backend.resize_group(self.friends.len() + 1);
+                    self.settings.friends = self.friends.clone();
+                    self.persist();
                 }
                 return;
             }
@@ -784,6 +808,8 @@ impl<B: PlatformBackend> DesktopHost<B> {
             MenuAction::AllowApp(app) => {
                 self.settings.pet.excluded_apps.retain(|item| item != &app)
             }
+            MenuAction::SetDirectGrab(enabled) => self.settings.pet.direct_grab = enabled,
+            MenuAction::SetHighRefresh(enabled) => self.settings.uncapped_high_refresh = enabled,
             MenuAction::SetModifier(enabled) => {
                 self.settings.pet.modifier_override_enabled = enabled
             }

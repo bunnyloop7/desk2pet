@@ -18,7 +18,7 @@
             </svg>
           </button>
           <button id="friends" type="button" aria-haspopup="dialog" aria-controls="pet-picker" disabled>
-            <span data-i18n="pet.friends"></span> <span id="pet-count">1/5</span>
+            <span data-i18n="pet.friends"></span> <span id="pet-count">1/8</span>
           </button>
         </div>
         <div class="group size-control">
@@ -44,6 +44,7 @@
           <button type="button" data-set="live" value="active" data-i18n="live.active"></button>
         </div>
         <div class="group">
+          <button type="button" id="direct-grab" data-i18n="directGrab"></button>
           <button type="button" id="battery" data-i18n="battery"></button>
           <select id="time" data-i18n-label="time.label">
             <option value="auto" data-i18n="time.auto"></option>
@@ -128,10 +129,15 @@
           <h2 id="pet-title" data-i18n="pet.choose"></h2>
           <button id="close-picker" type="button" data-i18n-label="pet.close">×</button>
         </header>
+        <div id="roster-bar">
+          <span class="roster-heading" data-i18n="pet.roster"></span>
+          <div id="roster-strip"></div>
+        </div>
         <div id="friend-actions" hidden>
           <button type="button" data-together="Sit" data-i18n="pet.sit"></button>
           <button type="button" data-together="Look" data-i18n="pet.look"></button>
           <button type="button" data-together="Sleep" data-i18n="pet.sleep"></button>
+          <button type="button" data-together="FollowTrain" data-i18n="pet.follow"></button>
           <button type="button" id="remove-friend" data-i18n="pet.remove"></button>
         </div>
         <p id="add-label" data-i18n="pet.add" hidden></p>

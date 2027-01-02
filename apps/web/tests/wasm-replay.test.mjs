@@ -329,3 +329,27 @@ test('growing the seated trio keeps all three accessible in the live view and re
   for (const i of [2, 0, 1]) assert.deepEqual(replay.seek(i), results[i]);
   engine.free();
 });
+
+test('eight duplicate pets, middle dismissal, and follow train work through wasm', () => {
+  const squad = {
+    ...config,
+    look: 'capybara',
+    friends: ['capybara', 'capybara', 'panda', 'panda', 'red_fox', 'fennec', 'golden'],
+    direct_grab: true,
+  };
+  const engine = PetWasmClient.create(module, SEED, squad, displays);
+  const input = { now_ms: 1000, local_hour: 14, cursor: { x: 20, y: 100 } };
+  const first = engine.step(input);
+  assert.equal(first.others.length, 7);
+  // Remove middle companion without dropping others.
+  const trimmed = { ...squad, friends: ['capybara', 'panda', 'panda', 'red_fox', 'fennec', 'golden'] };
+  engine.updateConfig(trimmed);
+  const train = engine.step({ ...input, now_ms: 1100, together: 'FollowTrain' });
+  assert.equal(train.others.length, 6);
+  // 8 friends (9 total) must still be rejected.
+  assert.throws(() => engine.updateConfig({
+    ...squad,
+    friends: [...squad.friends, 'polar'],
+  }), /config rejected/);
+  engine.free();
+});

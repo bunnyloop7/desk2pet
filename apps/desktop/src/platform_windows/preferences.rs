@@ -20,6 +20,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 const GALLERY: i32 = 104;
+const BASE_HEIGHT: i32 = 626;
 const SIZE_SLIDER: usize = 15;
 const SIZE_READOUT: usize = 16;
 const TBM_GETPOS: u32 = WM_USER;
@@ -125,7 +126,7 @@ unsafe fn create() -> HWND {
         CW_USEDEFAULT,
         CW_USEDEFAULT,
         480,
-        490 + GALLERY,
+        BASE_HEIGHT + GALLERY,
         null_mut(),
         null_mut(),
         class.hInstance,
@@ -267,7 +268,7 @@ impl Preferences {
                 left: 0,
                 top: 0,
                 right: px(480),
-                bottom: px(490 + GALLERY),
+                bottom: px(BASE_HEIGHT + GALLERY),
             };
             AdjustWindowRectExForDpi(&mut bounds, STYLE, 0, 0, dpi);
             SetWindowPos(
@@ -375,8 +376,9 @@ impl Preferences {
             SendMessageW(combo, CB_SETCURSEL, row.selected, 0);
             EnableWindow(combo, i32::from(row.choices.len() > 1));
         }
-        label(11, [24, 407 + GALLERY, 432, 30], &form.shortcuts);
-        label(12, [24, 438 + GALLERY, 432, 46], &form.notice);
+        let footer_y = 62 + 34 * form.rows.len() as i32 + GALLERY;
+        label(11, [24, footer_y, 432, 30], &form.shortcuts);
+        label(12, [24, footer_y + 31, 432, 46], &form.notice);
         if !previous.is_null() && previous != self.font {
             DeleteObject(previous);
         }

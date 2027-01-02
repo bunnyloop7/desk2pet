@@ -48,6 +48,7 @@ export interface WindowSnapshot {
   parent_window_id?: number | null;
 }
 
+export const MAX_PETS = 8;
 export const PET_SIZE = { min: 64, max: 320, initial: 85 } as const;
 
 export function petSize(value: string | null): number {
@@ -72,6 +73,7 @@ export interface PetConfig {
   size_px: number;
   reduced_motion: boolean;
   on_battery: boolean;
+  direct_grab?: boolean;
   excluded_apps: string[];
   convention: 'mac_os' | 'windows';
 }
@@ -93,7 +95,7 @@ export interface PetInput {
   summon?: boolean;
   hide?: boolean;
   commands?: PetCommand[];
-  together?: 'Look' | 'Sit' | 'Sleep';
+  together?: 'Look' | 'Sit' | 'Sleep' | 'FollowTrain';
 }
 
 export interface StepOutput {

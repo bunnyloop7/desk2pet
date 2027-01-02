@@ -3,7 +3,7 @@ import { PlaygroundClock } from './clock.ts';
 import { Desktop } from './desktop.ts';
 import { dictionaries, type Key, type Lang } from './i18n.ts';
 import { setupPetPicker } from './picker.ts';
-import { PET_LOOKS, PET_SIZE, petSize } from './types.ts';
+import { MAX_PETS, PET_LOOKS, PET_SIZE, petSize, type PetLook } from './types.ts';
 import { Renderer } from './renderer.ts';
 import { Recorder, ReplaySession, type Recording } from './replay.ts';
 import type { ActionKind, DisplayInfo, InputEvent, PetCommand, PetConfig, PetInput, Rendered, WindowEvent } from './types.ts';
@@ -73,13 +73,27 @@ async function start(): Promise<void> {
   showSize(initialSize);
   const savedLook = stored('look');
   const initialLook = PET_LOOKS.find((look) => look === savedLook) ?? 'ink';
+  const savedFriends = (() => {
+    try {
+      const parsed = JSON.parse(stored('friends') ?? '[]');
+      if (!Array.isArray(parsed)) return [] as PetLook[];
+      return parsed
+        .filter((item): item is PetLook => typeof item === 'string' && (PET_LOOKS as readonly string[]).includes(item))
+        .slice(0, MAX_PETS - 1);
+    } catch {
+      return [] as PetLook[];
+    }
+  })();
+  const initialDirectGrab = stored('directGrab') !== '0';
   const config: PetConfig = {
     look: initialLook,
+    friends: savedFriends,
     activity_range: 'normal',
     liveliness: 'normal',
     size_px: initialSize,
     reduced_motion: reduced.matches,
     on_battery: false,
+    direct_grab: initialDirectGrab,
     excluded_apps: [],
     convention: 'mac_os',
   };
@@ -133,6 +147,7 @@ async function start(): Promise<void> {
       button.setAttribute('aria-pressed', String(button.value === value));
     }
     $('#battery').setAttribute('aria-pressed', String(config.on_battery));
+    $('#direct-grab').setAttribute('aria-pressed', String(Boolean(config.direct_grab)));
   };
   const desktop = new Desktop($('#windows'), {
     changed(id, event) {
@@ -162,18 +177,31 @@ async function start(): Promise<void> {
   press();
   desktop.layout(display().work_area);
   const picker = $<HTMLDialogElement>('#pet-picker');
-  setupPetPicker(picker, module, config, display(), initialLook, (look) => {
-    leaveReplay();
-    config.look = look;
-    store('look', look);
-    reconfigure();
-  }, (action) => {
-    leaveReplay();
-    together = action;
-    if (action) wake();
-    else reconfigure();
-  });
+  const pickerHandle = setupPetPicker(
+    picker,
+    module,
+    config,
+    display(),
+    initialLook,
+    (look) => {
+      leaveReplay();
+      config.look = look;
+      store('look', look);
+      reconfigure();
+    },
+    (action) => {
+      leaveReplay();
+      store('friends', JSON.stringify(config.friends ?? []));
+      together = action;
+      if (action) wake();
+      else reconfigure();
+    },
+    (look) => t(`pet.${look}` as Key),
+    () => t('pet.addOne'),
+    () => t('pet.removeOne'),
+  );
   translate();
+  pickerHandle.refresh();
   renderer.resize(stage.clientWidth, stage.clientHeight);
   const engine = PetWasmClient.create(module, SEED, config, [display()]);
 
@@ -532,13 +560,17 @@ async function start(): Promise<void> {
       store('lang', lang);
       const height = toolbar.offsetHeight;
       translate();
+      pickerHandle.refresh();
       if (height !== toolbar.offsetHeight) relayout();
       replayControls();
       if (last) telemetry(replay?.current ?? last);
     } else if (set === 'range') config.activity_range = button.value as PetConfig['activity_range'];
     else if (set === 'live') config.liveliness = button.value as PetConfig['liveliness'];
     else if (button.id === 'battery') config.on_battery = !config.on_battery;
-    else if (button.id === 'summon') summon = true;
+    else if (button.id === 'direct-grab') {
+      config.direct_grab = !config.direct_grab;
+      store('directGrab', config.direct_grab ? '1' : '0');
+    } else if (button.id === 'summon') summon = true;
     else if (button.id === 'hide') hide = true;
     else if (button.id === 'debug') {
       drawer.hidden = !drawer.hidden;
@@ -546,7 +578,7 @@ async function start(): Promise<void> {
       if (last) telemetry(replay?.current ?? last);
     }
     press();
-    if (set === 'range' || set === 'live' || button.id === 'battery') reconfigure();
+    if (set === 'range' || set === 'live' || button.id === 'battery' || button.id === 'direct-grab') reconfigure();
     if (button.id === 'summon' || button.id === 'hide') {
       leaveReplay();
       wake();

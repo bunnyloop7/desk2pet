@@ -25,7 +25,6 @@ fn group() -> (PetGroup, PetInput) {
     ] {
         assert!(g.add(species));
     }
-    assert!(!g.add(PetSpecies::Rabbit));
     (g, input)
 }
 
@@ -259,7 +258,7 @@ fn crowded_desktops_still_allow_independent_walks() {
         g.step(&i);
         i.displays_changed = None;
         i.summon = false;
-        let mut walkers = [false; MAX_PETS];
+        let mut walkers = vec![false; g.pets().len()];
         for _ in 0..6_000 {
             i.now_ms += 100;
             for (moved, p) in walkers.iter_mut().zip(g.step(&i).pets) {
@@ -268,7 +267,7 @@ fn crowded_desktops_still_allow_independent_walks() {
                     && matches!(p.action, ActionKind::Walk | ActionKind::Run);
             }
         }
-        assert!(walkers.into_iter().all(|v| v), "{width}: {walkers:?}");
+        assert!(walkers.iter().all(|&v| v), "{width}: {walkers:?}");
     }
 }
 
@@ -401,4 +400,44 @@ fn multiple_pets_perch_on_different_windows_simultaneously() {
         Point::new(before[0].position.x + 25., before[0].position.y - 15.)
     );
     assert_eq!(after[1].position, before[1].position);
+}
+
+#[test]
+fn group_supports_eight_duplicates_middle_removal_and_follow_train() {
+    let mut g = PetGroup::new(
+        29,
+        PetConfig {
+            size_px: 120.,
+            ..Default::default()
+        },
+        vec![main_display()],
+    );
+    for _ in 1..MAX_PETS {
+        assert!(g.add(PetSpecies::Cat));
+    }
+    assert_eq!(g.pets().len(), 8);
+    assert!(!g.add(PetSpecies::Cat));
+
+    let mut i = PetInput {
+        now_ms: 1000,
+        local_hour: 14,
+        cursor: Point::new(10., 40.),
+        ..Default::default()
+    };
+    g.step(&i);
+    assert!(g.remove_at(3));
+    assert_eq!(g.pets().len(), 7);
+    assert!(!g.remove_at(0));
+
+    g.gather(Together::FollowTrain);
+    for _ in 0..160 {
+        i.now_ms += 16;
+        g.step(&i);
+    }
+    let out = g.step(&i).pets;
+    assert_eq!(out.len(), 7);
+    for pair in out.windows(2) {
+        let gap = pair[1].position.x - pair[0].position.x;
+        assert!((gap - 120. * 0.72).abs() < 0.5, "gap={gap}");
+    }
 }

@@ -76,33 +76,37 @@ fn hide_menu(locale: Locale) -> MenuItem {
     )
 }
 
+pub(crate) fn look_name(locale: Locale, look: PetLook) -> &'static str {
+    let name = match look {
+        PetLook::Ink => Message::PetInk,
+        PetLook::Ginger => Message::PetGinger,
+        PetLook::Calico => Message::PetCalico,
+        PetLook::Beagle => Message::PetBeagle,
+        PetLook::Corgi => Message::PetCorgi,
+        PetLook::Dachshund => Message::PetDachshund,
+        PetLook::Snow => Message::PetSnow,
+        PetLook::Lop => Message::PetLop,
+        PetLook::Dutch => Message::PetDutch,
+        PetLook::RedFox => Message::PetRedFox,
+        PetLook::Fennec => Message::PetFennec,
+        PetLook::RedPanda => Message::PetRedPanda,
+        PetLook::Panda => Message::PetPanda,
+        PetLook::Teddy => Message::PetTeddy,
+        PetLook::Polar => Message::PetPolar,
+        PetLook::Golden => Message::PetGolden,
+        PetLook::Pearl => Message::PetPearl,
+        PetLook::Capybara => Message::PetCapybara,
+    };
+    text(locale, name)
+}
+
 fn pet_menu(settings: &AppSettings) -> MenuItem {
     let selected = PetLook::resolve(settings.pet.species, settings.look);
     let choices = PetLook::ALL
         .into_iter()
         .map(|look| {
-            let name = match look {
-                PetLook::Ink => Message::PetInk,
-                PetLook::Ginger => Message::PetGinger,
-                PetLook::Calico => Message::PetCalico,
-                PetLook::Beagle => Message::PetBeagle,
-                PetLook::Corgi => Message::PetCorgi,
-                PetLook::Dachshund => Message::PetDachshund,
-                PetLook::Snow => Message::PetSnow,
-                PetLook::Lop => Message::PetLop,
-                PetLook::Dutch => Message::PetDutch,
-                PetLook::RedFox => Message::PetRedFox,
-                PetLook::Fennec => Message::PetFennec,
-                PetLook::RedPanda => Message::PetRedPanda,
-                PetLook::Panda => Message::PetPanda,
-                PetLook::Teddy => Message::PetTeddy,
-                PetLook::Polar => Message::PetPolar,
-                PetLook::Golden => Message::PetGolden,
-                PetLook::Pearl => Message::PetPearl,
-                PetLook::Capybara => Message::PetCapybara,
-            };
             MenuItem::choice(
-                text(settings.locale, name),
+                look_name(settings.locale, look),
                 MenuAction::SetLook(look),
                 look == selected,
             )
@@ -111,27 +115,49 @@ fn pet_menu(settings: &AppSettings) -> MenuItem {
     MenuItem::submenu(text(settings.locale, Message::ChoosePet), choices)
 }
 
-pub(crate) fn friend_menu(settings: &AppSettings, count: usize) -> Vec<MenuItem> {
+pub(crate) fn friend_menu(settings: &AppSettings, friends: &[PetLook]) -> Vec<MenuItem> {
     use pet_core::{Together, MAX_PETS};
+    let count = friends.len() + 1;
     let label = |key| text(settings.locale, key);
+    let primary = PetLook::resolve(settings.pet.species, settings.look);
     let mut items = Vec::new();
     if count < MAX_PETS {
         let mut add = pet_menu(settings);
         add.label = format!("{} ({count}/{MAX_PETS})", label(Message::AddFriend));
         for (item, look) in add.children.iter_mut().zip(PetLook::ALL) {
+            let copies =
+                usize::from(primary == look) + friends.iter().filter(|&&f| f == look).count();
+            if copies > 0 {
+                item.label = format!("{} ×{copies}", item.label);
+            }
             item.action = Some(MenuAction::AddFriend(look));
             item.checked = false;
         }
         items.push(add);
     }
-    if count > 1 {
+    if !friends.is_empty() {
         for (name, kind) in [
             (Message::TogetherSit, Together::Sit),
             (Message::TogetherLook, Together::Look),
             (Message::TogetherSleep, Together::Sleep),
+            (Message::TogetherFollow, Together::FollowTrain),
         ] {
             items.push(MenuItem::action(label(name), MenuAction::Together(kind)));
         }
+        let dismiss_items = friends
+            .iter()
+            .enumerate()
+            .map(|(idx, &look)| {
+                MenuItem::action(
+                    format!("#{} {}", idx + 2, look_name(settings.locale, look)),
+                    MenuAction::RemoveFriendAt(idx),
+                )
+            })
+            .collect();
+        items.push(MenuItem::submenu(
+            format!("{} ({count}/{MAX_PETS})", label(Message::ManageFriends)),
+            dismiss_items,
+        ));
         items.push(MenuItem::action(
             label(Message::RemoveFriend),
             MenuAction::RemoveFriend,

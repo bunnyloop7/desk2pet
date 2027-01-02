@@ -33,6 +33,8 @@ pub struct AppSettings {
     pub pet: PetConfig,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<PetLook>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub friends: Vec<PetLook>,
     pub pet_seed: u64,
     pub timed_hide_until_unix_ms: Option<u64>,
     pub launch_at_login: bool,
@@ -59,6 +61,7 @@ impl AppSettings {
                 ..PetConfig::default()
             },
             look: None,
+            friends: Vec::new(),
             pet_seed: 0,
             timed_hide_until_unix_ms: None,
             launch_at_login: false,
@@ -96,11 +99,23 @@ fn parse(bytes: &[u8], platform: PlatformConvention) -> Option<AppSettings> {
     let look = stored
         .remove("look")
         .and_then(|v| serde_json::from_value::<PetLook>(v).ok());
+    let friends: Vec<PetLook> = stored
+        .remove("friends")
+        .and_then(|v| v.as_array().cloned())
+        .map(|items| {
+            items
+                .into_iter()
+                .filter_map(|v| serde_json::from_value::<PetLook>(v).ok())
+                .take(pet_core::MAX_PETS.saturating_sub(1))
+                .collect()
+        })
+        .unwrap_or_default();
     let mut merged = serde_json::to_value(AppSettings::for_platform(platform)).ok()?;
     merged.as_object_mut()?.extend(stored);
     let mut settings: AppSettings = serde_json::from_value(merged).ok()?;
     settings.pet.convention = platform;
     settings.look = look.filter(|v| v.species() == settings.pet.species);
+    settings.friends = friends;
     (MIN_SIZE_PX..=MAX_SIZE_PX)
         .contains(&settings.pet.size_px)
         .then_some(settings)

@@ -26,6 +26,9 @@ pub trait NativeShell: PlatformBackend {
     fn wait(&mut self, timeout: Option<Duration>);
     fn utc_offset_minutes(&self) -> i32;
     fn cursor_poll_hz(&self) -> u16;
+    fn max_refresh_hz(&self) -> f32 {
+        60.0
+    }
     fn next_check_in(&self) -> Option<Duration>;
     fn frames_rendered(&self) -> u64;
     fn visible_pictures(&self) -> usize {
@@ -242,6 +245,7 @@ impl FramePacer {
         start: Instant,
         end: Instant,
         animating: bool,
+        period: Duration,
         timeout: Option<Duration>,
     ) -> Option<Duration> {
         if !animating {
@@ -250,7 +254,6 @@ impl FramePacer {
         }
         // A late OS wake must not permanently shift the cadence. Discard
         // long stalls instead of submitting a burst of catch-up frames.
-        let period = Duration::from_millis(pet_core::FRAME_MS);
         let base = self
             .deadline
             .filter(|due| *due <= start && start.duration_since(*due) <= period / 4)
@@ -259,6 +262,14 @@ impl FramePacer {
         self.deadline = Some(due);
         let frame = due.saturating_duration_since(end).max(MIN_WAIT);
         Some(timeout.map_or(frame, |wait| wait.min(frame)))
+    }
+}
+
+fn frame_period(uncapped_high_refresh: bool, on_battery: bool, max_refresh_hz: f32) -> Duration {
+    if uncapped_high_refresh && !on_battery && max_refresh_hz >= 100.0 {
+        Duration::from_millis(8)
+    } else {
+        Duration::from_millis(pet_core::FRAME_MS)
     }
 }
 
@@ -314,8 +325,16 @@ fn drive<S: NativeShell>(
             check_in.into_iter().chain(refresh).min(),
             remaining,
         );
-        let animating = tick.visible && tick.next_wake_ms == Some(now.mono_ms + pet_core::FRAME_MS);
-        let timeout = pacer.timeout(start, Instant::now(), animating, timeout);
+        let period = frame_period(
+            host.settings().uncapped_high_refresh,
+            host.engine_config().on_battery,
+            shell.max_refresh_hz(),
+        );
+        let animating = tick.visible
+            && tick
+                .next_wake_ms
+                .is_some_and(|at| at <= now.mono_ms + pet_core::FRAME_MS);
+        let timeout = pacer.timeout(start, Instant::now(), animating, period, timeout);
         host.backend_mut().wait(timeout);
     }
 }
@@ -508,8 +527,15 @@ mod tests {
         let mut pacer = FramePacer::default();
         let base = Instant::now();
         let ms = Duration::from_millis;
+        let period = Duration::from_millis(pet_core::FRAME_MS);
         let mut next = |start, cost, active, cap| {
-            pacer.timeout(base + ms(start), base + ms(start + cost), active, cap)
+            pacer.timeout(
+                base + ms(start),
+                base + ms(start + cost),
+                active,
+                period,
+                cap,
+            )
         };
         assert_eq!(next(0, 4, true, Some(ms(12))), Some(ms(12)));
         assert_eq!(next(18, 5, true, Some(ms(11))), Some(ms(9)));
@@ -520,5 +546,9 @@ mod tests {
         assert_eq!(next(112, 4, true, Some(ms(12))), Some(ms(12)));
         assert_eq!(next(129, 24, true, Some(ms(1))), Some(MIN_WAIT));
         assert_eq!(next(160, 0, false, Some(ms(7000))), Some(ms(7000)));
+        assert_eq!(frame_period(true, false, 120.0), ms(8));
+        assert_eq!(frame_period(true, true, 120.0), ms(16));
+        assert_eq!(frame_period(true, false, 60.0), ms(16));
+        assert_eq!(frame_period(false, false, 120.0), ms(16));
     }
 }

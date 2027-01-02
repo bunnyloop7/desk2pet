@@ -1480,11 +1480,11 @@ impl PlatformBackend for WindowsBackend {
             output.position,
             scale,
         );
-        let offset = if output.action.is_stride_locked() {
-            residual
-        } else {
-            [0.0; 2]
-        };
+        let subpixel = output.action.is_stride_locked()
+            || output.hold.is_some()
+            || output.action.is_movement()
+            || output.blend.is_some();
+        let offset = if subpixel { residual } else { [0.0; 2] };
         if picture.gate.admit_at(output, frame, side, offset) {
             if picture.draw(frame, side, offset) {
                 self.frames += 1;
@@ -1744,6 +1744,14 @@ impl NativeShell for WindowsBackend {
 
     fn cursor_poll_hz(&self) -> u16 {
         self.poll_hz
+    }
+
+    fn max_refresh_hz(&self) -> f32 {
+        self.layout
+            .displays
+            .iter()
+            .map(|d| d.refresh_hz)
+            .fold(60.0_f32, f32::max)
     }
 
     fn next_check_in(&self) -> Option<Duration> {
