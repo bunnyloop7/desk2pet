@@ -165,6 +165,17 @@ export interface Part {
   shapes: Shape[];
 }
 
+export interface PackReport {
+  valid: boolean;
+  prefix: string;
+  frame_count: number;
+  missing_required: number[];
+  missing_optional: number[];
+  ignored_scripts: number;
+  estimated_cache_bytes: number;
+  errors: { file: string; reason: string }[];
+}
+
 export interface Rendered {
   step: StepOutput;
   frame: { size_px: number; parts: Part[]; bounding_box: Rect };
@@ -178,6 +189,7 @@ export interface Rendered {
     grab_zone: GrabZone | null;
     inspection?: [Point, number];
     watched_windows?: number[];
+    sprite_frame?: number;
     surfaces: { window_id: number | null; kind: string; span_start: number; span_end: number; anchor_coord: number }[];
   };
 }

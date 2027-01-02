@@ -35,6 +35,8 @@ pub struct AppSettings {
     pub look: Option<PetLook>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub friends: Vec<PetLook>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite_pack_dir: Option<String>,
     pub pet_seed: u64,
     pub timed_hide_until_unix_ms: Option<u64>,
     pub launch_at_login: bool,
@@ -62,6 +64,7 @@ impl AppSettings {
             },
             look: None,
             friends: Vec::new(),
+            sprite_pack_dir: None,
             pet_seed: 0,
             timed_hide_until_unix_ms: None,
             launch_at_login: false,

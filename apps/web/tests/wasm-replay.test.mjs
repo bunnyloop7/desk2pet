@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { PET_LOOKS, PET_SIZE, petSize } from '../src/types.ts';
 import { MAX_FRAMES, Recorder, ReplaySession } from '../src/replay.ts';
-import { loadModule, PetWasmClient } from '../src/wasm.ts';
+import { loadModule, PetWasmClient, validateSpritePack } from '../src/wasm.ts';
 
 const module = await loadModule(
   readFileSync(new URL('../../../target/wasm32-unknown-unknown/release/pet_ffi.wasm', import.meta.url)),
@@ -380,4 +380,30 @@ test('focus timer and tossed toy run and settle cleanly through wasm', () => {
   });
   assert.equal(expired.toy, undefined);
   engine.free();
+});
+
+test('sprite pack preflight validation blocks scripts and checks headers through wasm', () => {
+  const valid1x1 = [
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+    0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+    0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89,
+  ];
+  const ok = validateSpritePack(module, [
+    { name: 'shime1.png', header: valid1x1 },
+    { name: 'shime2.png', header: valid1x1 },
+    { name: 'shime3.png', header: valid1x1 },
+    { name: 'shime5.png', header: valid1x1 },
+    { name: 'shime11.png', header: valid1x1 },
+    { name: 'Shimeji-ee.jar', header: [] },
+    { name: 'actions.xml', header: [] },
+  ]);
+  assert.equal(ok.valid, true);
+  assert.equal(ok.frame_count, 5);
+  assert.equal(ok.ignored_scripts, 2);
+
+  const broken = validateSpritePack(module, [
+    { name: 'shime1.png', header: [1, 2, 3, 4] },
+  ]);
+  assert.equal(broken.valid, false);
+  assert.ok(broken.errors.length > 0);
 });

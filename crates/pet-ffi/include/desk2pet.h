@@ -27,6 +27,8 @@ uint8_t *d2p_engine_step_and_render_json(D2pHandle *handle,
 int32_t d2p_engine_update_config_json(D2pHandle *handle,
                                       const uint8_t *config_json_ptr, size_t config_json_len);
 int32_t d2p_engine_reset(D2pHandle *handle, uint64_t seed);
+uint8_t *d2p_pack_validate_json(const uint8_t *input_json_ptr, size_t input_json_len,
+                                size_t *out_len);
 
 #ifdef __cplusplus
 }

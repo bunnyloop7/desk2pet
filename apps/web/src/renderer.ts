@@ -29,12 +29,23 @@ function trace(ctx: CanvasRenderingContext2D, shape: Shape): void {
 export class Renderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
+  private spritePack: Map<number, ImageBitmap> | null = null;
+  private packVersion = 0;
   private last = '';
   private draws: number[] = [];
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d')!;
+  }
+
+  setSpritePack(frames: Map<number, ImageBitmap> | null): void {
+    if (this.spritePack) {
+      for (const bmp of this.spritePack.values()) bmp.close();
+    }
+    this.spritePack = frames;
+    this.packVersion += 1;
+    this.last = '';
   }
 
   resize(width: number, height: number): void {
@@ -61,7 +72,9 @@ export class Renderer {
     const pets = [...(result.others ?? [])];
     pets.splice(result.focus ?? 0, 0, result);
     const key = result.step.visible ? JSON.stringify([
-      pets.map(({ step, frame }) => [step.position, frame.size_px, frame.parts]),
+      this.packVersion,
+      result.debug.sprite_frame ?? 0,
+      pets.map(({ step, frame }) => [step.position, step.facing, step.hold?.swing_angle ?? 0, frame.size_px, frame.parts]),
       result.toy ?? null,
     ]) : 'hidden';
     if (key === this.last) return false;
@@ -75,7 +88,16 @@ export class Renderer {
     if (!result.step.visible) return true;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    for (const { step, frame } of pets) {
+    for (let i = 0; i < pets.length; i += 1) {
+      const { step, frame } = pets[i];
+      if (i === 0 && this.spritePack && this.spritePack.size > 0) {
+        const wanted = result.debug.sprite_frame ?? 1;
+        const bmp = this.spritePack.get(wanted) ?? this.spritePack.get(1) ?? this.spritePack.values().next().value;
+        if (bmp) {
+          this.drawSprite(bmp, step, frame.size_px);
+          continue;
+        }
+      }
       const x = step.position.x - frame.size_px / 2;
       const y = step.position.y - frame.size_px * (1 - GROUND_OFFSET);
       for (const part of [...frame.parts].sort((a, b) => a.z_index - b.z_index)) this.part(part, x, y);
@@ -83,6 +105,23 @@ export class Renderer {
     if (result.toy) this.drawToy(result.toy);
     ctx.globalAlpha = 1;
     return true;
+  }
+
+  private drawSprite(bmp: ImageBitmap, step: Rendered['step'], size: number): void {
+    const ctx = this.ctx;
+    const x = step.position.x;
+    const y = step.position.y;
+    const swing = step.hold?.swing_angle ?? 0;
+    const flip = step.facing === 'Right' ? -1 : 1;
+    const scale = (size * 0.9) / Math.max(bmp.width, bmp.height, 1);
+    const w = bmp.width * scale;
+    const h = bmp.height * scale;
+    ctx.save();
+    ctx.translate(x, step.hold ? y - size * 0.48 : y);
+    ctx.rotate(swing);
+    ctx.scale(flip, 1);
+    ctx.drawImage(bmp, -w / 2, step.hold ? -h * 0.45 : -h, w, h);
+    ctx.restore();
   }
 
   private drawToy(toy: NonNullable<Rendered['toy']>): void {

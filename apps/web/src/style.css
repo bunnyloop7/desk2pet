@@ -277,3 +277,18 @@ textarea:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 
   .picker-content { padding: 12px; }
   #pet-grid { gap: 5px; font-size: 12px; }
 }
+.pack-bar {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+#pack-status {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  flex: 1 1 220px;
+}

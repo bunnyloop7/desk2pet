@@ -24,6 +24,8 @@ pub struct MockBackend {
     pub environment: PlatformEnvironment,
     pub watched: Option<u64>,
     pub last_toy: Option<pet_core::ToyState>,
+    pub sprite_pack: Option<std::sync::Arc<pet_render::SpritePack>>,
+    pub picked_folder: Option<String>,
     pub played_sounds: Vec<pet_core::SoundCue>,
     pub launch_at_login: crate::launch_login::LaunchAtLoginState,
     pub launch_at_login_error: Option<String>,
@@ -49,6 +51,8 @@ impl MockBackend {
             environment: PlatformEnvironment::default(),
             watched: None,
             last_toy: None,
+            sprite_pack: None,
+            picked_folder: None,
             played_sounds: Vec::new(),
             launch_at_login: crate::launch_login::LaunchAtLoginState::Disabled,
             launch_at_login_error: None,
@@ -148,6 +152,14 @@ impl PlatformBackend for MockBackend {
 
     fn apply_toy(&mut self, toy: Option<&pet_core::ToyState>) {
         self.last_toy = toy.copied();
+    }
+
+    fn set_sprite_pack(&mut self, pack: Option<std::sync::Arc<pet_render::SpritePack>>) {
+        self.sprite_pack = pack;
+    }
+
+    fn pick_sprite_pack_folder(&mut self) -> Option<String> {
+        self.picked_folder.take()
     }
 
     fn play_sound(&mut self, cue: pet_core::SoundCue) {

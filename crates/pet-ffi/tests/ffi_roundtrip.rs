@@ -117,7 +117,7 @@ fn header_declares_every_export() {
         .skip(1)
         .map(|rest| rest.split('(').next().unwrap())
         .collect();
-    assert_eq!(exports.len(), 9);
+    assert_eq!(exports.len(), 10);
     for name in exports {
         assert!(header.contains(&format!("{name}(")), "{name}");
     }

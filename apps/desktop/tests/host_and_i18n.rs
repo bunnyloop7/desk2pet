@@ -683,6 +683,9 @@ fn reaches_the_host(platform: PlatformConvention, action: MenuAction) {
                 look
             );
         }
+        MenuAction::ChooseSpritePack
+        | MenuAction::LoadSpritePack(_)
+        | MenuAction::ClearSpritePack => {}
         MenuAction::SetActivityRange(range) => assert_eq!(stored.pet.activity_range, range),
         MenuAction::SetLiveliness(level) => assert_eq!(stored.pet.liveliness, level),
         MenuAction::PinDisplay(id) => assert_eq!(stored.pet.pinned_display_id, id),
@@ -1765,5 +1768,60 @@ fn tossing_a_toy_spawns_chases_and_returns_to_idle() {
             rig.host.backend().last_toy.is_none(),
             "toy must expire cleanly so idle returns to 0fps"
         );
+    }
+}
+
+#[test]
+fn sprite_pack_loads_ignores_scripts_persists_and_handles_broken_packs() {
+    use pet_render::encode_rgba_png;
+    let pack_dir = TempDir::new("sprite-pack-files");
+    let valid_png = encode_rgba_png(16, 16, &vec![220u8; 16 * 16 * 4]);
+    for n in [1, 2, 3, 5, 11] {
+        fs::write(
+            pack_dir.paths().dir().join(format!("shime{n}.png")),
+            &valid_png,
+        )
+        .unwrap();
+    }
+    fs::write(pack_dir.paths().dir().join("evil.jar"), b"blocked").unwrap();
+    fs::write(pack_dir.paths().dir().join("actions.xml"), b"<xml/>").unwrap();
+
+    let broken_dir = TempDir::new("sprite-pack-broken");
+    fs::write(broken_dir.paths().dir().join("shime1.png"), b"not-a-png").unwrap();
+
+    for platform in [MAC, WINDOWS] {
+        let dir = TempDir::new("sprite-pack-host");
+        let mut rig = Rig::start(&dir, mock(platform));
+        rig.tick(16);
+
+        let broken_path = broken_dir.paths().dir().to_string_lossy().into_owned();
+        rig.menu(MenuAction::LoadSpritePack(broken_path));
+        assert!(rig.host.sprite_pack_report().is_none());
+        assert!(rig
+            .host
+            .notices()
+            .iter()
+            .any(|n| n.kind == NoticeKind::SpritePackFailed));
+
+        let valid_path = pack_dir.paths().dir().to_string_lossy().into_owned();
+        rig.host.backend_mut().picked_folder = Some(valid_path.clone());
+        rig.menu(MenuAction::ChooseSpritePack);
+        let report = rig.host.sprite_pack_report().expect("valid pack loaded");
+        assert_eq!(report.frame_count, 5);
+        assert_eq!(report.ignored_scripts, 2);
+        assert!(rig.host.backend().sprite_pack.is_some());
+        assert!(rig
+            .host
+            .notices()
+            .iter()
+            .any(|n| n.kind == NoticeKind::SpritePackRights));
+        rig.host.shutdown().unwrap();
+
+        let restored = Rig::start(&dir, mock(platform));
+        assert_eq!(
+            restored.host.settings().sprite_pack_dir.as_deref(),
+            Some(valid_path.as_str())
+        );
+        assert!(restored.host.sprite_pack_report().is_some());
     }
 }

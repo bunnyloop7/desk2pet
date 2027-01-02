@@ -18,7 +18,8 @@ use crate::backend::{
 use crate::menu::MenuItem;
 use crate::menu_dispatch::{build_menu, MenuCommands, MenuSink};
 use crate::native::{
-    convert_pixels, hit_rect, picture_rect, raster_side, snap_picture, NativeShell, RenderGate,
+    convert_pixels, hit_rect, picture_rect, raster_side, snap_picture, sprite_hit_rect,
+    NativeShell, RenderGate,
 };
 use crate::shortcut::parse_shortcut;
 
@@ -1248,8 +1249,7 @@ impl FullscreenWatch {
     }
 }
 
-unsafe fn image(frame: &PetVisualFrame, side: u32, offset: [f32; 2]) -> Option<Owned> {
-    let buffer = rasterize_frame_at(frame, side, side, offset);
+unsafe fn image_from_rgba(buffer: pet_render::RgbaBuffer) -> Option<Owned> {
     let bytes = convert_pixels(buffer.data, false);
     let data = Owned::new(CFDataCreate(null(), bytes.as_ptr(), bytes.len() as isize))?;
     let provider = Owned::new(CGDataProviderCreateWithCFData(data.0))?;
@@ -1267,6 +1267,10 @@ unsafe fn image(frame: &PetVisualFrame, side: u32, offset: [f32; 2]) -> Option<O
         false,
         0,
     ))
+}
+
+unsafe fn image(frame: &PetVisualFrame, side: u32, offset: [f32; 2]) -> Option<Owned> {
+    image_from_rgba(rasterize_frame_at(frame, side, side, offset))
 }
 
 struct Picture {
@@ -1291,8 +1295,12 @@ impl Picture {
         }
     }
     fn draw(&mut self, frame: &PetVisualFrame, side: u32, scale: f32, offset: [f32; 2]) -> bool {
+        self.draw_rgba(rasterize_frame_at(frame, side, side, offset), scale)
+    }
+
+    fn draw_rgba(&mut self, rgba: pet_render::RgbaBuffer, scale: f32) -> bool {
         unsafe {
-            let Some(image) = image(frame, side, offset) else {
+            let Some(image) = image_from_rgba(rgba) else {
                 return false;
             };
             let transaction = class(c"CATransaction");
@@ -1328,6 +1336,7 @@ pub struct MacBackend {
     hint: Option<(Panel, Id, &'static str)>,
     preferences: preferences::Preferences,
     settings_requests: u64,
+    sprite_pack: Option<std::sync::Arc<pet_render::SpritePack>>,
     sound_cache: HashMap<pet_core::SoundCue, Vec<u8>>,
     active_sound: Option<Id>,
 }
@@ -1382,6 +1391,7 @@ impl MacBackend {
                 hint: None,
                 preferences: preferences::Preferences::default(),
                 settings_requests: 0,
+                sprite_pack: None,
                 sound_cache: HashMap::new(),
                 active_sound: None,
             })
@@ -1630,7 +1640,16 @@ impl PlatformBackend for MacBackend {
             [0.0; 2]
         };
         if picture.gate.admit_at(output, frame, side, offset) {
-            if picture.draw(frame, side, scale, offset) {
+            let drawn = if index == 0 {
+                if let Some(pack) = &self.sprite_pack {
+                    picture.draw_rgba(pack.rasterize(output, side, offset), scale)
+                } else {
+                    picture.draw(frame, side, scale, offset)
+                }
+            } else {
+                picture.draw(frame, side, scale, offset)
+            };
+            if drawn {
                 self.frames += 1;
             } else {
                 picture.gate.reset();
@@ -1642,7 +1661,18 @@ impl PlatformBackend for MacBackend {
             return;
         }
         if output.input_window_enabled {
-            self.input.place(hit_rect(output.position, frame.size_px));
+            let hit = if index == 0 {
+                self.sprite_pack
+                    .as_ref()
+                    .and_then(|p| p.frame_for(output))
+                    .map_or_else(
+                        || hit_rect(output.position, frame.size_px),
+                        |f| sprite_hit_rect(output.position, frame.size_px, f.opaque_bounds),
+                    )
+            } else {
+                hit_rect(output.position, frame.size_px)
+            };
+            self.input.place(hit);
             unsafe {
                 msg!(self.input.window, c"setIgnoresMouseEvents:", false => bool; ());
             }
@@ -1864,6 +1894,38 @@ impl PlatformBackend for MacBackend {
             }
             picture.picture.place(rect);
             picture.picture.show();
+        }
+    }
+
+    fn set_sprite_pack(&mut self, pack: Option<std::sync::Arc<pet_render::SpritePack>>) {
+        self.sprite_pack = pack;
+        if let Some(first) = self.pictures.first_mut() {
+            first.gate.reset();
+        }
+    }
+
+    fn pick_sprite_pack_folder(&mut self) -> Option<String> {
+        let _pool = Pool::new();
+        unsafe {
+            let panel: Id = msg!(class(c"NSOpenPanel"), c"openPanel"; Id);
+            if panel.is_null() {
+                return None;
+            }
+            msg!(panel, c"setCanChooseFiles:", false => bool; ());
+            msg!(panel, c"setCanChooseDirectories:", true => bool; ());
+            msg!(panel, c"setAllowsMultipleSelection:", false => bool; ());
+            msg!(application(), c"activateIgnoringOtherApps:", true => bool; ());
+            let response = msg!(panel, c"runModal"; isize);
+            if response != 1 {
+                return None;
+            }
+            let url: Id = msg!(panel, c"URL"; Id);
+            if url.is_null() {
+                return None;
+            }
+            let path: CfRef = msg!(url, c"path"; CfRef);
+            let value = text(path);
+            (!value.is_empty()).then_some(value)
         }
     }
 

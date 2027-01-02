@@ -45,6 +45,18 @@ messages! {
     HiddenUntilSummoned => ("숨김 · 부를 때까지", "Hidden until you call"),
     DontSitOnApp => ("이 앱에는 앉지 마", "Don't sit on this app"),
     ChoosePet => ("펫 선택", "Choose a pet"),
+    SpritePack => ("그림 묶음", "Sprite pack"),
+    ChooseSpritePack => ("그림 묶음 불러오기…", "Import sprite pack…"),
+    ClearSpritePack => ("기본 펫으로 돌아가기", "Use built-in pet"),
+    SpritePackLoaded => ("그림 묶음 적용됨 ({count}장)", "Sprite pack active ({count} frames)"),
+    SpritePackRightsNotice => (
+        "불러온 그림 묶음은 이 PC 안에서만 쓰입니다. 원작자의 이용 조건을 확인해 주세요.",
+        "Imported sprite packs stay on this PC only. Please check the creator's terms."
+    ),
+    SpritePackFailed => (
+        "그림 묶음을 불러오지 못했어요: {reason}",
+        "Could not load sprite pack: {reason}"
+    ),
     AddFriend => ("친구 추가", "Add a friend"),
     RemoveFriend => ("마지막 친구 보내기", "Remove last friend"),
     ManageFriends => ("나와 있는 친구", "Active friends"),

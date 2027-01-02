@@ -1,4 +1,4 @@
-import type { DisplayInfo, PetConfig, PetInput, Rendered } from './types.ts';
+import type { DisplayInfo, PackReport, PetConfig, PetInput, Rendered } from './types.ts';
 
 const ABI_VERSION = 1;
 
@@ -8,6 +8,7 @@ interface Exports {
   d2p_alloc(len: number): number;
   d2p_dealloc(ptr: number, len: number): void;
   d2p_buffer_free(ptr: number, len: number): void;
+  d2p_pack_validate_json(input: number, inputLen: number, outLen: number): number;
   d2p_engine_new(seed: bigint, config: number, configLen: number, displays: number, displaysLen: number): number;
   d2p_engine_free(handle: number): void;
   d2p_engine_step_and_render_json(handle: number, input: number, inputLen: number, outLen: number): number;
@@ -30,6 +31,38 @@ export async function loadModule(source: Response | Promise<Response> | BufferSo
     return (await WebAssembly.instantiateStreaming(response, {})).module;
   } catch {
     return WebAssembly.compile(await fallback.arrayBuffer());
+  }
+}
+
+export function validateSpritePack(
+  module: WebAssembly.Module,
+  entries: { name: string; header: number[] }[],
+): PackReport {
+  const exports = new WebAssembly.Instance(module, {}).exports as unknown as Exports;
+  const bytes = new TextEncoder().encode(JSON.stringify({ entries }));
+  const ptr = exports.d2p_alloc(bytes.length);
+  if (!ptr) throw new Error('wasm allocation failed');
+  const outLenPtr = exports.d2p_alloc(4);
+  if (!outLenPtr) {
+    exports.d2p_dealloc(ptr, bytes.length);
+    throw new Error('wasm allocation failed');
+  }
+  try {
+    new Uint8Array(exports.memory.buffer).set(bytes, ptr);
+    const out = exports.d2p_pack_validate_json(ptr, bytes.length, outLenPtr);
+    const outLen = new DataView(exports.memory.buffer).getUint32(outLenPtr, true);
+    if (!out) throw new Error('pack validate failed');
+    try {
+      const text = new TextDecoder().decode(new Uint8Array(exports.memory.buffer, out, outLen));
+      const parsed = JSON.parse(text) as { report?: PackReport; error?: string };
+      if (parsed.error || !parsed.report) throw new Error(parsed.error ?? 'invalid pack report');
+      return parsed.report;
+    } finally {
+      exports.d2p_buffer_free(out, outLen);
+    }
+  } finally {
+    exports.d2p_dealloc(outLenPtr, 4);
+    exports.d2p_dealloc(ptr, bytes.length);
   }
 }
 

@@ -25,6 +25,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     HMONITOR, MONITORINFO, MONITORINFOEXW,
 };
 use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
+use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows_sys::Win32::System::SystemInformation::GetTickCount;
@@ -43,9 +44,10 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     UnregisterHotKey, LASTINPUTINFO, MOD_NOREPEAT, VK_LBUTTON, VK_RBUTTON, VK_SHIFT,
 };
 use windows_sys::Win32::UI::Shell::{
-    SHAppBarMessage, SHQueryUserNotificationState, Shell_NotifyIconW, ABM_GETSTATE,
-    ABM_GETTASKBARPOS, ABS_AUTOHIDE, APPBARDATA, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD,
-    NIM_DELETE, NOTIFYICONDATAW,
+    SHAppBarMessage, SHBrowseForFolderW, SHGetPathFromIDListW, SHQueryUserNotificationState,
+    Shell_NotifyIconW, ABM_GETSTATE, ABM_GETTASKBARPOS, ABS_AUTOHIDE, APPBARDATA,
+    BIF_RETURNONLYFSDIRS, BROWSEINFOW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
+    NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
@@ -77,7 +79,7 @@ use crate::menu::MenuItem;
 use crate::menu_dispatch::{build_menu, MenuCommands, MenuSink};
 use crate::native::{
     convert_pixels, hit_rect, logical_to_physical, picture_rect, raster_side, snap_picture,
-    NativeShell, RenderGate,
+    sprite_hit_rect, NativeShell, RenderGate,
 };
 use crate::shortcut::parse_shortcut;
 
@@ -1038,8 +1040,7 @@ impl Surface {
         }
     }
 
-    fn present(&mut self, window: HWND, frame: &PetVisualFrame, offset: [f32; 2]) -> bool {
-        let buffer = rasterize_frame_at(frame, self.side, self.side, offset);
+    fn present_rgba(&mut self, window: HWND, buffer: pet_render::RgbaBuffer) -> bool {
         let bytes = convert_pixels(buffer.data, true);
         let size = SIZE {
             cx: self.side as i32,
@@ -1116,6 +1117,10 @@ impl Picture {
         })
     }
     fn draw(&mut self, frame: &PetVisualFrame, side: u32, offset: [f32; 2]) -> bool {
+        self.draw_rgba(rasterize_frame_at(frame, side, side, offset), side)
+    }
+
+    fn draw_rgba(&mut self, rgba: pet_render::RgbaBuffer, side: u32) -> bool {
         if self
             .surface
             .as_ref()
@@ -1126,7 +1131,7 @@ impl Picture {
         let window = self.picture.window;
         self.surface
             .as_mut()
-            .is_some_and(|surface| surface.present(window, frame, offset))
+            .is_some_and(|surface| surface.present_rgba(window, rgba))
     }
 }
 
@@ -1152,6 +1157,7 @@ pub struct WindowsBackend {
     affinity: u32,
     preferences: preferences::Preferences,
     settings_requests: u64,
+    sprite_pack: Option<std::sync::Arc<pet_render::SpritePack>>,
     sound_cache: HashMap<pet_core::SoundCue, Vec<u8>>,
 }
 
@@ -1210,6 +1216,7 @@ impl WindowsBackend {
             affinity: WDA_NONE,
             preferences: preferences::Preferences::default(),
             settings_requests: 0,
+            sprite_pack: None,
             sound_cache: HashMap::new(),
         })
     }
@@ -1495,7 +1502,16 @@ impl PlatformBackend for WindowsBackend {
             || output.blend.is_some();
         let offset = if subpixel { residual } else { [0.0; 2] };
         if picture.gate.admit_at(output, frame, side, offset) {
-            if picture.draw(frame, side, offset) {
+            let drawn = if index == 0 {
+                if let Some(pack) = &self.sprite_pack {
+                    picture.draw_rgba(pack.rasterize(output, side, offset), side)
+                } else {
+                    picture.draw(frame, side, offset)
+                }
+            } else {
+                picture.draw(frame, side, offset)
+            };
+            if drawn {
                 self.frames += 1;
             } else {
                 picture.gate.reset();
@@ -1507,11 +1523,19 @@ impl PlatformBackend for WindowsBackend {
             return;
         }
         if output.input_window_enabled {
-            self.input.place(self.layout.pixels(
-                hit_rect(output.position, frame.size_px),
-                output.position,
-                scale,
-            ));
+            let hit = if index == 0 {
+                self.sprite_pack
+                    .as_ref()
+                    .and_then(|p| p.frame_for(output))
+                    .map_or_else(
+                        || hit_rect(output.position, frame.size_px),
+                        |f| sprite_hit_rect(output.position, frame.size_px, f.opaque_bounds),
+                    )
+            } else {
+                hit_rect(output.position, frame.size_px)
+            };
+            self.input
+                .place(self.layout.pixels(hit, output.position, scale));
             self.input.show();
         } else {
             self.input.hide();
@@ -1760,6 +1784,33 @@ impl PlatformBackend for WindowsBackend {
             }
             picture.picture.place(rect);
             picture.picture.show();
+        }
+    }
+
+    fn set_sprite_pack(&mut self, pack: Option<std::sync::Arc<pet_render::SpritePack>>) {
+        self.sprite_pack = pack;
+        if let Some(first) = self.pictures.first_mut() {
+            first.gate.reset();
+        }
+    }
+
+    fn pick_sprite_pack_folder(&mut self) -> Option<String> {
+        let title = wide("desk2pet");
+        let mut display = [0u16; 260];
+        let mut info: BROWSEINFOW = unsafe { zeroed() };
+        info.hwndOwner = self.tray.window;
+        info.pszDisplayName = display.as_mut_ptr();
+        info.lpszTitle = title.as_ptr();
+        info.ulFlags = BIF_RETURNONLYFSDIRS;
+        unsafe {
+            let pidl = SHBrowseForFolderW(&info);
+            if pidl.is_null() {
+                return None;
+            }
+            let mut path = [0u16; 1024];
+            let ok = SHGetPathFromIDListW(pidl, path.as_mut_ptr()) != 0;
+            CoTaskMemFree(pidl.cast());
+            ok.then(|| wide_text(&path)).filter(|p| !p.is_empty())
         }
     }
 

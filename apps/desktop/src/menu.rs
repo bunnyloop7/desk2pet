@@ -290,6 +290,45 @@ pub(crate) fn insert_focus_menu(
     items.insert(index, focus_menu(locale, status));
 }
 
+pub(crate) fn insert_sprite_pack_menu(
+    items: &mut Vec<MenuItem>,
+    locale: Locale,
+    active_frames: Option<usize>,
+) {
+    let label = |key| text(locale, key);
+    let mut children = Vec::new();
+    if let Some(count) = active_frames {
+        children.push(MenuItem {
+            label: label(Message::SpritePackLoaded).replace("{count}", &count.to_string()),
+            action: None,
+            checked: false,
+            enabled: false,
+            return_at_unix_ms: None,
+            children: Vec::new(),
+        });
+        children.push(MenuItem::action(
+            label(Message::ClearSpritePack),
+            MenuAction::ClearSpritePack,
+        ));
+    }
+    children.push(MenuItem::action(
+        label(Message::ChooseSpritePack),
+        MenuAction::ChooseSpritePack,
+    ));
+    let index = items
+        .iter()
+        .position(|item| {
+            item.children
+                .iter()
+                .any(|c| matches!(c.action, Some(MenuAction::SetLook(_))))
+        })
+        .map_or(items.len(), |i| i + 1);
+    items.insert(
+        index,
+        MenuItem::submenu(label(Message::SpritePack), children),
+    );
+}
+
 pub fn build_tray_menu(
     settings: &AppSettings,
     now_unix_ms: u64,

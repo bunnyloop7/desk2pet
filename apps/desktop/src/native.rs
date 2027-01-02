@@ -68,6 +68,16 @@ pub fn hit_rect(position: Point, size: f32) -> Rect {
     Rect::new(position.x - size / 2.0, position.y - size, size, size)
 }
 
+pub fn sprite_hit_rect(position: Point, size: f32, opaque: Rect) -> Rect {
+    let base = picture_rect(position, size);
+    let pad = (size * 0.04).max(4.0);
+    let w = (opaque.width * size + pad * 2.0).clamp(24.0, size);
+    let h = (opaque.height * size + pad * 2.0).clamp(24.0, size);
+    let x = (base.x + opaque.x * size - pad).clamp(base.x, base.right() - w);
+    let y = (base.y + opaque.y * size - pad).clamp(base.y, base.bottom() - h);
+    Rect::new(x, y, w, h)
+}
+
 pub fn raster_side(size_px: f32, scale: f32) -> u32 {
     (size_px * scale).round().max(1.0) as u32
 }

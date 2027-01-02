@@ -69,6 +69,9 @@ pub enum MenuAction {
     Sleep,
     TimedHide(HidePreset),
     SetLook(pet_render::PetLook),
+    ChooseSpritePack,
+    LoadSpritePack(String),
+    ClearSpritePack,
     AddFriend(pet_render::PetLook),
     RemoveFriend,
     RemoveFriendAt(usize),
@@ -157,6 +160,10 @@ pub trait PlatformBackend {
     fn watch_window(&mut self, _window_id: Option<u64>) {}
     fn sync_menus(&mut self, _tray: &[MenuItem], _pet_context: &[MenuItem]) {}
     fn apply_toy(&mut self, _toy: Option<&pet_core::ToyState>) {}
+    fn set_sprite_pack(&mut self, _pack: Option<std::sync::Arc<pet_render::SpritePack>>) {}
+    fn pick_sprite_pack_folder(&mut self) -> Option<String> {
+        None
+    }
     fn play_sound(&mut self, _cue: pet_core::SoundCue) {}
     fn query_launch_at_login(&self) -> crate::launch_login::LaunchAtLoginState {
         crate::launch_login::LaunchAtLoginState::Disabled

@@ -2,6 +2,8 @@ use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasher, Hasher};
 use std::io;
+use std::path::Path;
+use std::sync::Arc;
 
 use crate::native::RestPose;
 use pet_core::{
@@ -56,6 +58,8 @@ pub enum NoticeKind {
     CrashLoopStopped,
     SaveFailed,
     LaunchAtLoginUnavailable,
+    SpritePackRights,
+    SpritePackFailed,
 }
 
 impl NoticeKind {
@@ -66,6 +70,8 @@ impl NoticeKind {
             Self::CrashLoopStopped => Message::CrashLoopStopped,
             Self::SaveFailed => Message::SaveFailed,
             Self::LaunchAtLoginUnavailable => Message::LaunchAtLoginUnavailable,
+            Self::SpritePackRights => Message::SpritePackRightsNotice,
+            Self::SpritePackFailed => Message::SpritePackFailed,
         }
     }
 }
@@ -114,8 +120,10 @@ fn engine_config(pet: &PetConfig, environment: PlatformEnvironment) -> PetConfig
     }
 }
 
-fn notice_text(locale: Locale, kind: NoticeKind, shortcut: &str) -> String {
-    text(locale, kind.message()).replace("{shortcut}", shortcut)
+fn notice_text(locale: Locale, kind: NoticeKind, detail: &str) -> String {
+    text(locale, kind.message())
+        .replace("{shortcut}", detail)
+        .replace("{reason}", detail)
 }
 
 #[derive(Default)]
@@ -138,6 +146,8 @@ pub struct DesktopHost<B: PlatformBackend> {
     appearance: PetAppearance,
     still: Vec<Option<(RestPose, PetVisualFrame)>>,
     friends: Vec<pet_render::PetLook>,
+    sprite_pack: Option<Arc<pet_render::SpritePack>>,
+    sprite_pack_error: String,
     menus_dirty: bool,
     store: SettingsStore,
     settings: AppSettings,
@@ -250,6 +260,8 @@ impl<B: PlatformBackend> DesktopHost<B> {
             appearance: PetAppearance::default(),
             still,
             friends,
+            sprite_pack: None,
+            sprite_pack_error: String::new(),
             menus_dirty: true,
             store,
             summon_shortcut: settings.summon_shortcut.clone(),
@@ -296,10 +308,17 @@ impl<B: PlatformBackend> DesktopHost<B> {
         if host.crash_guard.save_failed() {
             host.notify(NoticeKind::SaveFailed, "");
         }
+        if let Some(dir) = host.settings.sprite_pack_dir.clone() {
+            host.apply_sprite_pack_dir(&dir, false);
+        }
         if dirty {
             host.persist();
         }
         Startup::Running(host)
+    }
+
+    pub fn sprite_pack_report(&self) -> Option<&pet_render::PackReport> {
+        self.sprite_pack.as_deref().map(|pack| &pack.report)
     }
 
     pub fn focus_status(&self) -> Option<pet_core::FocusStatus> {
@@ -330,7 +349,9 @@ impl<B: PlatformBackend> DesktopHost<B> {
                 NoticeKind::HideShortcutConflict => self.settings.hide_shortcut.as_deref(),
                 NoticeKind::CrashLoopStopped
                 | NoticeKind::SaveFailed
-                | NoticeKind::LaunchAtLoginUnavailable => None,
+                | NoticeKind::LaunchAtLoginUnavailable
+                | NoticeKind::SpritePackRights => None,
+                NoticeKind::SpritePackFailed => Some(self.sprite_pack_error.as_str()),
             };
             notice.text = notice_text(locale, notice.kind, shortcut.unwrap_or_default());
         }
@@ -379,6 +400,11 @@ impl<B: PlatformBackend> DesktopHost<B> {
     pub fn context_menu(&self) -> Vec<MenuItem> {
         let mut items = build_pet_context_menu(&self.settings, self.perched_app());
         self.insert_friends(&mut items);
+        crate::menu::insert_sprite_pack_menu(
+            &mut items,
+            self.settings.locale,
+            self.sprite_pack.as_ref().map(|p| p.report.frame_count),
+        );
         items
     }
 
@@ -462,6 +488,11 @@ impl<B: PlatformBackend> DesktopHost<B> {
                 }));
         }
         self.insert_friends(&mut items);
+        crate::menu::insert_sprite_pack_menu(
+            &mut items,
+            locale,
+            self.sprite_pack.as_ref().map(|p| p.report.frame_count),
+        );
         items
     }
 
@@ -802,13 +833,29 @@ impl<B: PlatformBackend> DesktopHost<B> {
             MenuAction::SetLook(look) => {
                 let current =
                     pet_render::PetLook::resolve(self.settings.pet.species, self.settings.look);
-                if current == look {
+                if self.sprite_pack.is_some() {
+                    self.clear_sprite_pack(false);
+                } else if current == look {
                     return;
                 }
                 self.settings.pet.species = look.species();
                 self.settings.look = Some(look);
                 self.still[0] = None;
                 self.backend.invalidate_surface();
+            }
+            MenuAction::ChooseSpritePack => {
+                if let Some(dir) = self.backend.pick_sprite_pack_folder() {
+                    self.apply_sprite_pack_dir(&dir, true);
+                }
+                return;
+            }
+            MenuAction::LoadSpritePack(dir) => {
+                self.apply_sprite_pack_dir(&dir, true);
+                return;
+            }
+            MenuAction::ClearSpritePack => {
+                self.clear_sprite_pack(true);
+                return;
             }
             MenuAction::SetActivityRange(range) => self.settings.pet.activity_range = range,
             MenuAction::SetLiveliness(level) => self.settings.pet.liveliness = level,
@@ -874,6 +921,58 @@ impl<B: PlatformBackend> DesktopHost<B> {
         }
         self.apply_config();
         self.persist();
+    }
+
+    fn clear_sprite_pack(&mut self, persist: bool) {
+        self.sprite_pack = None;
+        self.settings.sprite_pack_dir = None;
+        self.backend.set_sprite_pack(None);
+        self.still[0] = None;
+        self.backend.invalidate_surface();
+        self.notices.retain(|n| {
+            !matches!(
+                n.kind,
+                NoticeKind::SpritePackRights | NoticeKind::SpritePackFailed
+            )
+        });
+        self.menus_dirty = true;
+        if persist {
+            self.persist();
+        }
+    }
+
+    fn apply_sprite_pack_dir(&mut self, dir: &str, persist: bool) {
+        match pet_render::SpritePack::from_dir(Path::new(dir)) {
+            Ok(pack) => {
+                let arc = Arc::new(pack);
+                self.sprite_pack = Some(Arc::clone(&arc));
+                self.settings.sprite_pack_dir = Some(dir.to_string());
+                self.backend.set_sprite_pack(Some(arc));
+                self.still[0] = None;
+                self.backend.invalidate_surface();
+                self.notices
+                    .retain(|n| n.kind != NoticeKind::SpritePackFailed);
+                self.notify(NoticeKind::SpritePackRights, "");
+                self.menus_dirty = true;
+                if persist {
+                    self.persist();
+                }
+            }
+            Err(report) => {
+                let reason = if let Some(issue) = report.errors.first() {
+                    format!("{}: {}", issue.file, issue.reason)
+                } else if !report.missing_required.is_empty() {
+                    format!("missing required frames {:?}", report.missing_required)
+                } else {
+                    "no valid numbered PNG frames found".to_string()
+                };
+                self.sprite_pack_error = reason.clone();
+                self.notices
+                    .retain(|n| n.kind != NoticeKind::SpritePackFailed);
+                self.notify(NoticeKind::SpritePackFailed, &reason);
+                self.menus_dirty = true;
+            }
+        }
     }
 
     fn apply_config(&mut self) {

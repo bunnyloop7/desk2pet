@@ -6,7 +6,10 @@ use pet_core::{
     PetCommand, PetConfig, PetGroup, PetInput, Point, Rect, StepOutput, ToyState,
     TrackedWindowEvent, WindowSnapshot, WindowsFullscreenSignal,
 };
-use pet_render::{build_frame_with_look, PetAppearance, PetLook, PetVisualFrame};
+use pet_render::{
+    build_frame_with_look, frame_number_for, preflight_pack, PackReport, PetAppearance, PetLook,
+    PetVisualFrame,
+};
 use serde::{Deserialize, Serialize};
 
 const ABI_VERSION: u32 = 1;
@@ -179,6 +182,7 @@ struct Debug<'a> {
     inspection: Option<(Point, f32)>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     watched_windows: Vec<u64>,
+    sprite_frame: u8,
 }
 
 #[derive(Serialize)]
@@ -275,6 +279,12 @@ fn render(handle: &mut D2pHandle, json: &[u8]) -> Result<Vec<u8>, String> {
             _ => None,
         },
         watched_windows,
+        sprite_frame: frame_number_for(
+            step.action,
+            step.phase,
+            step.stride_phase,
+            step.overlay.variation,
+        ) as u8,
     };
     let focus = (!all.is_empty()).then_some(group.focus);
     serde_json::to_vec(&Rendered {
@@ -366,6 +376,54 @@ pub unsafe extern "C" fn d2p_engine_new(
     .ok()
     .flatten()
     .unwrap_or(null_mut())
+}
+
+#[derive(Deserialize)]
+struct PackInspectEntry {
+    name: String,
+    #[serde(default)]
+    header: Vec<u8>,
+}
+
+#[derive(Deserialize)]
+struct PackInspectRequest {
+    entries: Vec<PackInspectEntry>,
+}
+
+#[derive(Serialize)]
+struct PackInspectResponse {
+    report: PackReport,
+}
+
+/// # Safety
+/// Input pointer must be readable for `input_json_len` bytes and `out_len` must be writable.
+#[no_mangle]
+pub unsafe extern "C" fn d2p_pack_validate_json(
+    input_json_ptr: *const u8,
+    input_json_len: usize,
+    out_len: *mut usize,
+) -> *mut u8 {
+    if out_len.is_null() {
+        return null_mut();
+    }
+    let output = match bytes(input_json_ptr, input_json_len) {
+        Some(raw) => catch_unwind(AssertUnwindSafe(|| {
+            let req: PackInspectRequest = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
+            let pairs: Vec<(&str, &[u8])> = req
+                .entries
+                .iter()
+                .map(|e| (e.name.as_str(), e.header.as_slice()))
+                .collect();
+            let (report, _) = preflight_pack(&pairs);
+            serde_json::to_vec(&PackInspectResponse { report }).map_err(|e| e.to_string())
+        }))
+        .unwrap_or_else(|_| Err("internal panic".to_string()))
+        .unwrap_or_else(|error| failure(&error)),
+        None => failure("invalid argument"),
+    };
+    let (ptr, len) = into_raw(output);
+    out_len.write_unaligned(len);
+    ptr
 }
 
 /// # Safety

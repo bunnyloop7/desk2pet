@@ -8,7 +8,7 @@ import { MAX_PETS, PET_LOOKS, PET_SIZE, petSize, type PetLook } from './types.ts
 import { Renderer } from './renderer.ts';
 import { Recorder, ReplaySession, type Recording } from './replay.ts';
 import type { ActionKind, DisplayInfo, FocusCommand, InputEvent, PetCommand, PetConfig, PetInput, Point, Rendered, WindowEvent } from './types.ts';
-import { loadModule, PetWasmClient } from './wasm.ts';
+import { loadModule, PetWasmClient, validateSpritePack } from './wasm.ts';
 
 const SEED = 20240611n;
 const TASKBAR = 48;
@@ -192,6 +192,9 @@ async function start(): Promise<void> {
     initialLook,
     (look) => {
       leaveReplay();
+      renderer.setSpritePack(null);
+      $<HTMLButtonElement>('#pack-clear').hidden = true;
+      $('#pack-status').textContent = t('pack.rights');
       config.look = look;
       store('look', look);
       reconfigure();
@@ -623,6 +626,54 @@ async function start(): Promise<void> {
   $('#hint button').addEventListener('click', () => {
     $('#hint').hidden = true;
     store('hint', 'off');
+  });
+
+  const packInput = $<HTMLInputElement>('#pack-input');
+  const packClear = $<HTMLButtonElement>('#pack-clear');
+  const packStatus = $('#pack-status');
+  $('#pack-import').addEventListener('click', () => packInput.click());
+  packClear.addEventListener('click', () => {
+    renderer.setSpritePack(null);
+    packClear.hidden = true;
+    packStatus.textContent = t('pack.rights');
+    wake();
+  });
+  packInput.addEventListener('change', async () => {
+    const files = Array.from(packInput.files ?? []);
+    packInput.value = '';
+    if (files.length === 0) return;
+    const entries = await Promise.all(
+      files.map(async (file) => ({
+        name: file.webkitRelativePath || file.name,
+        header: file.name.toLowerCase().endsWith('.png')
+          ? Array.from(new Uint8Array(await file.slice(0, 64).arrayBuffer()))
+          : [],
+      })),
+    );
+    const report = validateSpritePack(module, entries);
+    if (!report.valid) {
+      const reason = report.errors[0]
+        ? `${report.errors[0].file}: ${report.errors[0].reason}`
+        : `missing frames ${report.missing_required.join(', ')}`;
+      packStatus.textContent = t('pack.invalid').replace('{reason}', reason);
+      return;
+    }
+    const frames = new Map<number, ImageBitmap>();
+    const prefix = report.prefix;
+    for (const file of files) {
+      const base = file.name.toLowerCase();
+      if (!base.endsWith('.png') || !base.startsWith(prefix)) continue;
+      const num = Number(base.slice(prefix.length, -4));
+      if (!Number.isInteger(num) || num < 1 || num > 46 || frames.has(num)) continue;
+      frames.set(num, await createImageBitmap(file));
+    }
+    renderer.setSpritePack(frames);
+    packClear.hidden = false;
+    packStatus.textContent = t('pack.loaded')
+      .replace('{count}', String(frames.size))
+      .replace('{ignored}', String(report.ignored_scripts));
+    picker.close();
+    wake();
   });
 
   const visibilityChanged = () => {
