@@ -19,15 +19,17 @@ impl LaunchAtLoginState {
 }
 
 fn is_dev_target_path(path: &Path) -> bool {
-    let lower = path.to_string_lossy().to_ascii_lowercase();
-    lower.contains("/target/debug/")
-        || lower.contains("/target/release/")
-        || lower.contains("\\target\\debug\\")
-        || lower.contains("\\target\\release\\")
+    path.to_string_lossy()
+        .split(['/', '\\'])
+        .any(|segment| segment.eq_ignore_ascii_case("target"))
 }
 
 pub fn installed_macos_executable(exe: &Path) -> Option<PathBuf> {
     if is_dev_target_path(exe) || !exe.is_absolute() {
+        return None;
+    }
+    let raw = exe.to_string_lossy();
+    if raw.contains("/AppTranslocation/") || raw.starts_with("/Volumes/") {
         return None;
     }
     let macos_dir = exe.parent()?;
@@ -111,10 +113,33 @@ pub fn macos_plist_path(home: &Path) -> PathBuf {
         .join(format!("{MACOS_LOGIN_LABEL}.plist"))
 }
 
+fn parse_plist_program(plist: &str) -> Option<String> {
+    let after = plist.split("<key>ProgramArguments</key>").nth(1)?;
+    let start = after.find("<string>")? + "<string>".len();
+    let rest = &after[start..];
+    let end = rest.find("</string>")?;
+    Some(
+        rest[..end]
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">"),
+    )
+}
+
 pub fn query_macos_plist(home: &Path, exe: &Path) -> LaunchAtLoginState {
-    if macos_plist_path(home).is_file() {
-        LaunchAtLoginState::Enabled
-    } else if installed_macos_executable(exe).is_none() {
+    let path = macos_plist_path(home);
+    if let Ok(content) = std::fs::read_to_string(&path) {
+        let valid_target = parse_plist_program(&content)
+            .map(PathBuf::from)
+            .is_some_and(|registered| {
+                installed_macos_executable(&registered).is_some()
+                    && (registered == exe || registered.is_file())
+            });
+        if valid_target {
+            return LaunchAtLoginState::Enabled;
+        }
+    }
+    if installed_macos_executable(exe).is_none() {
         LaunchAtLoginState::UnsupportedDevBuild
     } else {
         LaunchAtLoginState::Disabled
@@ -317,11 +342,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_dev_binaries_and_accepts_installed_paths() {
-        assert!(installed_macos_executable(Path::new(
-            "/Users/dev/desk2pet/target/debug/pet-desktop"
-        ))
-        .is_none());
+    fn rejects_dev_binaries_translocation_volumes_and_accepts_installed_paths() {
+        for bad_mac in [
+            "/Users/dev/desk2pet/target/debug/pet-desktop",
+            "/Users/dev/desk2pet/target/aarch64-apple-darwin/release/desk2pet.app/Contents/MacOS/desk2pet",
+            "/private/var/folders/xx/T/AppTranslocation/ABC/d/desk2pet.app/Contents/MacOS/desk2pet",
+            "/Volumes/desk2pet/desk2pet.app/Contents/MacOS/desk2pet",
+        ] {
+            assert!(
+                installed_macos_executable(Path::new(bad_mac)).is_none(),
+                "{bad_mac}"
+            );
+        }
         assert_eq!(
             installed_macos_executable(Path::new(
                 "/Applications/desk2pet.app/Contents/MacOS/desk2pet"
@@ -330,10 +362,16 @@ mod tests {
                 "/Applications/desk2pet.app/Contents/MacOS/desk2pet"
             ))
         );
-        assert!(
-            installed_windows_executable(Path::new(r"C:\repo\target\release\pet-desktop.exe"))
-                .is_none()
-        );
+        for bad_win in [
+            r"C:\repo\target\release\pet-desktop.exe",
+            r"C:\repo\target\x86_64-pc-windows-msvc\release\desk2pet.exe",
+            r"C:\repo\target\dist-profile\desk2pet.exe",
+        ] {
+            assert!(
+                installed_windows_executable(Path::new(bad_win)).is_none(),
+                "{bad_win}"
+            );
+        }
         assert_eq!(
             installed_windows_executable(Path::new(r"C:\Program Files\desk2pet\desk2pet.exe")),
             Some(PathBuf::from(r"C:\Program Files\desk2pet\desk2pet.exe"))
@@ -383,6 +421,11 @@ mod tests {
         assert_eq!(
             query_macos_plist(&home, app_exe),
             LaunchAtLoginState::Enabled
+        );
+        let moved_exe = Path::new("/Users/me/Applications/desk2pet.app/Contents/MacOS/desk2pet");
+        assert_eq!(
+            query_macos_plist(&home, moved_exe),
+            LaunchAtLoginState::Disabled
         );
         assert_eq!(apply_macos_plist(&home, app_exe, false), Ok(false));
         assert_eq!(

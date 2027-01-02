@@ -5,7 +5,7 @@ use std::path::Path;
 use pet_core::{ActionKind, Facing, MotionVariant, Rect, StepOutput};
 use serde::{Deserialize, Serialize};
 
-use crate::png::{decode_png, inspect_png_header};
+use crate::png::{decode_png, inspect_png_header, MAX_PNG_FILE_BYTES};
 use crate::raster::{RgbaBuffer, CACHE_CAP_BYTES};
 
 pub const STANDARD_FRAME_COUNT: usize = 46;
@@ -322,6 +322,10 @@ impl SpritePack {
                 if parse_numbered_png(name).is_none() {
                     continue;
                 }
+                if fs::metadata(&path).is_ok_and(|m| m.len() as usize > MAX_PNG_FILE_BYTES) {
+                    owned.push((name.to_string(), Vec::new()));
+                    continue;
+                }
                 if let Ok(bytes) = fs::read(&path) {
                     owned.push((name.to_string(), bytes));
                 }
@@ -519,5 +523,26 @@ mod tests {
         let (report, _) = preflight_pack(&entries);
         assert!(!report.valid);
         assert!(report.errors.iter().any(|e| e.reason.contains("32 MiB")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn from_dir_ignores_symlinks_and_rejects_oversized_files() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("desk2pet-pack-sec-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let valid = solid_png(16, 200, 100, 80);
+        for n in [1, 2, 3, 5] {
+            fs::write(root.join(format!("shime{n}.png")), &valid).unwrap();
+        }
+        // Frame 11 is a symlink -> must be ignored so required frame 11 is missing!
+        let outside = root.join("outside.png");
+        fs::write(&outside, &valid).unwrap();
+        symlink(&outside, root.join("shime11.png")).unwrap();
+        let err = SpritePack::from_dir(&root).unwrap_err();
+        assert!(!err.valid);
+        assert!(err.missing_required.contains(&11));
+        let _ = fs::remove_dir_all(&root);
     }
 }

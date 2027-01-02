@@ -4,6 +4,7 @@ use crate::raster::RgbaBuffer;
 
 const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 pub const MAX_PNG_DIMENSION: u32 = 512;
+pub const MAX_PNG_FILE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_INFLATE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +31,7 @@ pub enum PngError {
     MissingIhdr,
     InvalidDimensions(u32, u32),
     DimensionsTooLarge(u32, u32),
+    FileTooLarge(usize),
     UnsupportedBitDepth(u8),
     UnsupportedColorType(u8),
     UnsupportedInterlace(u8),
@@ -54,6 +56,10 @@ impl fmt::Display for PngError {
             Self::DimensionsTooLarge(w, h) => write!(
                 f,
                 "image {w}x{h} exceeds maximum {MAX_PNG_DIMENSION}x{MAX_PNG_DIMENSION}px"
+            ),
+            Self::FileTooLarge(size) => write!(
+                f,
+                "PNG file ({size} bytes) exceeds maximum {MAX_PNG_FILE_BYTES} bytes"
             ),
             Self::UnsupportedBitDepth(d) => write!(f, "bit depth {d} is not supported"),
             Self::UnsupportedColorType(c) => write!(f, "color type {c} is not supported"),
@@ -528,6 +534,9 @@ fn unpack_subbyte(row: &[u8], x: usize, bit_depth: u8) -> u8 {
 }
 
 pub fn decode_png(bytes: &[u8]) -> Result<RgbaBuffer, PngError> {
+    if bytes.len() > MAX_PNG_FILE_BYTES {
+        return Err(PngError::FileTooLarge(bytes.len()));
+    }
     let header = inspect_png_header(bytes)?;
     let mut pos = 8usize;
     let mut palette: Option<Vec<[u8; 3]>> = None;
@@ -844,5 +853,45 @@ mod tests {
             inspect_png_header(&bad),
             Err(PngError::InvalidChunkCrc(_))
         ));
+    }
+
+    #[test]
+    fn adversarial_truncation_mutations_and_oversized_inputs_never_panic() {
+        let valid = encode_rgba_png(4, 4, &[180u8; 4 * 4 * 4]);
+        for cut in 0..valid.len() {
+            assert!(decode_png(&valid[..cut]).is_err());
+        }
+
+        // Oversized raw file rejected before parsing.
+        let huge = vec![0u8; MAX_PNG_FILE_BYTES + 1];
+        assert_eq!(decode_png(&huge), Err(PngError::FileTooLarge(huge.len())));
+
+        // Decompression overflow: 1x1 expects 5 raw bytes, feed a stored block of 64 bytes.
+        let oversize = encode_custom_png(TestPng {
+            width: 1,
+            height: 1,
+            bit_depth: 8,
+            color_type: 6,
+            interlace: 0,
+            plte: None,
+            trns: None,
+            raw_scanlines: &[0u8; 64],
+        });
+        assert_eq!(decode_png(&oversize), Err(PngError::DecompressOverflow));
+
+        // Deterministic fuzz-style mutation loop (200 cases) must never panic.
+        let mut seed = 0x5EED_CAFE_1234_5678u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (seed >> 32) as usize
+        };
+        for _ in 0..200 {
+            let mut mutated = valid.clone();
+            for _ in 0..3 {
+                let idx = next() % mutated.len();
+                mutated[idx] ^= (next() & 0xff) as u8;
+            }
+            let _ = decode_png(&mutated);
+        }
     }
 }
