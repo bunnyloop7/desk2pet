@@ -243,6 +243,53 @@ pub(crate) fn monitor_label(locale: Locale, number: usize) -> String {
     text(locale, Message::MonitorNumber).replace("{number}", &number.to_string())
 }
 
+fn focus_menu(locale: Locale, status: Option<pet_core::FocusStatus>) -> MenuItem {
+    let label = |key| text(locale, key);
+    let mut children = Vec::new();
+    if let Some(status) = status {
+        let minutes = status.remaining_ms.div_ceil(60_000).max(1);
+        let template = if status.paused {
+            Message::FocusPaused
+        } else {
+            Message::FocusRemaining
+        };
+        children.push(MenuItem {
+            label: label(template).replace("{minutes}", &minutes.to_string()),
+            action: None,
+            checked: false,
+            enabled: false,
+            return_at_unix_ms: None,
+            children: Vec::new(),
+        });
+        children.push(MenuItem::action(
+            label(Message::FocusCancel),
+            MenuAction::CancelFocus,
+        ));
+    } else {
+        children.push(MenuItem::action(
+            label(Message::Focus25Minutes),
+            MenuAction::StartFocus(pet_core::FOCUS_25_MIN_MS),
+        ));
+        children.push(MenuItem::action(
+            label(Message::Focus50Minutes),
+            MenuAction::StartFocus(pet_core::FOCUS_50_MIN_MS),
+        ));
+    }
+    MenuItem::submenu(label(Message::FocusTimer), children)
+}
+
+pub(crate) fn insert_focus_menu(
+    items: &mut Vec<MenuItem>,
+    locale: Locale,
+    status: Option<pet_core::FocusStatus>,
+) {
+    let index = items
+        .iter()
+        .position(|item| item.action == Some(MenuAction::Sleep))
+        .unwrap_or(items.len());
+    items.insert(index, focus_menu(locale, status));
+}
+
 pub fn build_tray_menu(
     settings: &AppSettings,
     now_unix_ms: u64,
@@ -275,6 +322,7 @@ pub fn build_tray_menu(
     }
     items.extend([
         MenuItem::action(label(Message::SummonPet), MenuAction::SummonPet),
+        MenuItem::action(label(Message::TossToy), MenuAction::TossToy),
         hide_menu(locale),
         MenuItem::action(label(Message::PutToSleep), MenuAction::Sleep),
         pet_menu(settings),
@@ -332,6 +380,7 @@ pub fn build_pet_context_menu(settings: &AppSettings, perched_app: Option<&str>)
     let item = |message, action| MenuItem::action(text(locale, message), action);
     let mut items = vec![
         item(Message::ComeHere, MenuAction::ComeHere),
+        item(Message::TossToy, MenuAction::TossToy),
         item(Message::Sit, MenuAction::Sit),
         item(Message::Sleep, MenuAction::Sleep),
         pet_menu(settings),

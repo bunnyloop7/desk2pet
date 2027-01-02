@@ -353,3 +353,31 @@ test('eight duplicate pets, middle dismissal, and follow train work through wasm
   }), /config rejected/);
   engine.free();
 });
+
+test('focus timer and tossed toy run and settle cleanly through wasm', () => {
+  const engine = PetWasmClient.create(module, 99n, { ...config, sound_enabled: true }, displays);
+  const started = engine.step({
+    now_ms: 1000,
+    local_hour: 14,
+    cursor: { x: 400, y: 400 },
+    focus_command: { start: 5000 },
+    toss_toy: { x: 350, y: 350 },
+  });
+  assert.ok(started.focus_timer);
+  assert.equal(started.focus_timer.remaining_ms, 5000);
+  assert.ok(started.toy);
+  const done = engine.step({
+    now_ms: 6100,
+    local_hour: 14,
+    cursor: { x: 400, y: 400 },
+  });
+  assert.equal(done.focus_timer, undefined);
+  assert.equal(done.step.sound_cue, 'focus_done');
+  const expired = engine.step({
+    now_ms: 15000,
+    local_hour: 14,
+    cursor: { x: 400, y: 400 },
+  });
+  assert.equal(expired.toy, undefined);
+  engine.free();
+});

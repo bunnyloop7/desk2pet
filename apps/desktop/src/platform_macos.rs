@@ -1310,6 +1310,7 @@ impl Picture {
 pub struct MacBackend {
     observer: Id,
     pictures: Vec<Picture>,
+    toy_picture: Option<Picture>,
     input: Panel,
     menu_target: Id,
     status: Option<Id>,
@@ -1362,6 +1363,7 @@ impl MacBackend {
             Ok(Self {
                 observer: observe(),
                 pictures: vec![picture],
+                toy_picture: None,
                 input,
                 menu_target,
                 status: None,
@@ -1829,6 +1831,39 @@ impl PlatformBackend for MacBackend {
                 msg!(sound, c"play"; bool);
                 self.active_sound = Some(sound);
             }
+        }
+    }
+
+    fn apply_toy(&mut self, toy: Option<&pet_core::ToyState>) {
+        let _pool = Pool::new();
+        let Some(toy) = toy else {
+            if let Some(picture) = self.toy_picture.as_mut() {
+                picture.picture.hide();
+                picture.gate.reset();
+            }
+            return;
+        };
+        if self.toy_picture.is_none() {
+            let Ok(picture) = Picture::new() else {
+                return;
+            };
+            self.toy_picture = Some(picture);
+        }
+        let scale = self
+            .displays
+            .iter()
+            .find(|d| d.frame.contains(toy.position))
+            .or_else(|| self.displays.iter().find(|d| d.is_primary))
+            .map_or(1.0, |d| d.scale_factor);
+        let frame = pet_render::build_toy_frame(toy);
+        let side = raster_side(frame.size_px, scale);
+        let rect = toy.bounds();
+        if let Some(picture) = self.toy_picture.as_mut() {
+            if picture.draw(&frame, side, scale, [0.0; 2]) {
+                self.frames += 1;
+            }
+            picture.picture.place(rect);
+            picture.picture.show();
         }
     }
 

@@ -23,6 +23,7 @@ pub struct MockBackend {
     pub settings_opened: u32,
     pub environment: PlatformEnvironment,
     pub watched: Option<u64>,
+    pub last_toy: Option<pet_core::ToyState>,
     pub played_sounds: Vec<pet_core::SoundCue>,
     pub launch_at_login: crate::launch_login::LaunchAtLoginState,
     pub launch_at_login_error: Option<String>,
@@ -47,6 +48,7 @@ impl MockBackend {
             settings_opened: 0,
             environment: PlatformEnvironment::default(),
             watched: None,
+            last_toy: None,
             played_sounds: Vec::new(),
             launch_at_login: crate::launch_login::LaunchAtLoginState::Disabled,
             launch_at_login_error: None,
@@ -142,6 +144,10 @@ impl PlatformBackend for MockBackend {
 
     fn watch_window(&mut self, window_id: Option<u64>) {
         self.watched = window_id;
+    }
+
+    fn apply_toy(&mut self, toy: Option<&pet_core::ToyState>) {
+        self.last_toy = toy.copied();
     }
 
     fn play_sound(&mut self, cue: pet_core::SoundCue) {

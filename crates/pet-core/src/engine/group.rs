@@ -1,4 +1,6 @@
 use super::*;
+use crate::focus::{FocusCommand, FocusStatus, FocusTimer};
+use crate::toy::ToyState;
 use crate::PetSpecies;
 
 pub const MAX_PETS: usize = 8;
@@ -34,11 +36,18 @@ pub struct PetGroup {
     together: Option<Together>,
     menu_pet: Option<usize>,
     last_sound_ms: Option<u64>,
+    focus_timer: FocusTimer,
+    pending_focus: Option<FocusCommand>,
+    toy: Option<ToyState>,
+    pending_toy: Option<Option<Point>>,
+    last_toy_ms: Option<u64>,
 }
 
 pub struct GroupFrame {
     pub pets: Vec<StepOutput>,
     pub focus: usize,
+    pub focus_timer: Option<FocusStatus>,
+    pub toy: Option<ToyState>,
 }
 
 impl PetGroup {
@@ -50,7 +59,28 @@ impl PetGroup {
             together: None,
             menu_pet: None,
             last_sound_ms: None,
+            focus_timer: FocusTimer::default(),
+            pending_focus: None,
+            toy: None,
+            pending_toy: None,
+            last_toy_ms: None,
         }
+    }
+
+    pub fn apply_focus_command(&mut self, command: FocusCommand) {
+        self.pending_focus = Some(command);
+    }
+
+    pub fn focus_status(&self) -> Option<FocusStatus> {
+        self.focus_timer.status()
+    }
+
+    pub fn toss_toy(&mut self, origin: Option<Point>) {
+        self.pending_toy = Some(origin);
+    }
+
+    pub fn toy(&self) -> Option<ToyState> {
+        self.toy
     }
 
     pub fn pets(&self) -> &[PetEngine] {
@@ -321,6 +351,89 @@ impl PetGroup {
                 self.arrange(kind, anchor, area);
             }
         }
+        if let Some(command) = self.pending_focus.take() {
+            match command {
+                FocusCommand::Start(duration_ms) => {
+                    self.focus_timer.start(duration_ms, input.now_ms)
+                }
+                FocusCommand::Cancel => self.focus_timer.cancel(),
+            }
+        }
+        if let Some(origin) = self.pending_toy.take() {
+            if !self.pets[0].hidden {
+                let first = &self.pets[0];
+                let displays = input.displays_changed.as_deref().unwrap_or(&first.displays);
+                let anchor = origin.unwrap_or_else(|| {
+                    Point::new(
+                        first.position.x,
+                        first.position.y - first.config.size_px * 0.45,
+                    )
+                });
+                let area = first.area_on(anchor, displays);
+                let size = first.config.size_px;
+                self.toy = Some(ToyState::spawn(
+                    anchor,
+                    area,
+                    size,
+                    input.now_ms,
+                    &mut self.seeds,
+                ));
+                self.last_toy_ms = Some(input.now_ms);
+            }
+        }
+        let mut toy_batted_species = None;
+        if let Some(mut toy) = self.toy {
+            if input.resumed_from_sleep || self.pets[0].hidden || input.now_ms >= toy.expires_at_ms
+            {
+                self.toy = None;
+                self.last_toy_ms = None;
+            } else {
+                let dt = input
+                    .now_ms
+                    .saturating_sub(self.last_toy_ms.unwrap_or(input.now_ms));
+                self.last_toy_ms = Some(input.now_ms);
+                let displays = input
+                    .displays_changed
+                    .as_deref()
+                    .unwrap_or(&self.pets[0].displays);
+                let area = self.pets[0].area_on(toy.position, displays);
+                toy.step(dt, area);
+                if !toy.caught {
+                    let target = Point::new(toy.position.x, area.bottom());
+                    if let Some((idx, _)) = self
+                        .pets
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, p)| {
+                            p.hold.is_none()
+                                && p.press.is_none()
+                                && !p.hidden
+                                && p.current_priority() <= InterruptPriority::Lure
+                        })
+                        .min_by(|(_, a), (_, b)| {
+                            a.position
+                                .distance_to(target)
+                                .total_cmp(&b.position.distance_to(target))
+                        })
+                    {
+                        let size = self.pets[idx].config.size_px;
+                        let close_x =
+                            (self.pets[idx].position.x - toy.position.x).abs() <= size * 0.45;
+                        let close_y = (area.bottom() - toy.position.y) <= size * 0.65;
+                        if close_x && close_y {
+                            toy.bat(self.pets[idx].position.x, input.now_ms);
+                            toy_batted_species = Some(self.pets[idx].config.species);
+                            self.pets[idx].tap_toy(toy.position.x);
+                        } else if (self.pets[idx].position.x - target.x).abs() > size * 0.35
+                            && self.pets[idx].motion.is_none()
+                        {
+                            self.pets[idx].chase_toy(target);
+                        }
+                    }
+                }
+                self.toy = Some(toy);
+            }
+        }
         let mut cache = None;
         let mut requests = std::mem::take(&mut self.pending);
         let mut pets = Vec::with_capacity(self.pets.len());
@@ -364,13 +477,40 @@ impl PetGroup {
         if self.pets.iter().any(|p| p.perch.is_some()) {
             requests.retain(|r| *r != ShellRequest::UnwatchWindow);
         }
+        let paused_by_fullscreen = self.pets[0].fullscreen.is_fullscreen_active();
+        let focus_completed =
+            self.focus_timer
+                .tick(input.now_ms, paused_by_fullscreen, input.resumed_from_sleep);
+        if focus_completed && !self.pets[0].hidden && !paused_by_fullscreen {
+            self.pets[0].celebrate_focus();
+        }
+        if self.pets[0].hidden {
+            self.toy = None;
+            self.last_toy_ms = None;
+        }
         let poll = pets.iter().map(|f| f.cursor_poll_hz).max().unwrap();
-        let wake = pets.iter().filter_map(|f| f.next_wake_ms).min();
+        let wake = pets
+            .iter()
+            .filter_map(|f| f.next_wake_ms)
+            .chain(self.focus_timer.next_wake_ms(input.now_ms))
+            .chain(self.toy.map(|_| input.now_ms + FRAME_MS))
+            .min();
         let mut chosen_sound = pets[focus].sound_cue.take();
         for frame in &mut pets {
             let cue = frame.sound_cue.take();
             if chosen_sound.is_none() {
                 chosen_sound = cue;
+            }
+        }
+        if focus_completed
+            && !self.pets[0].hidden
+            && !paused_by_fullscreen
+            && self.config().sound_enabled
+        {
+            chosen_sound = Some(SoundCue::FocusDone);
+        } else if let Some(species) = toy_batted_species {
+            if chosen_sound.is_none() && self.config().sound_enabled && !self.pets[0].hidden {
+                chosen_sound = Some(SoundCue::PawTap(species));
             }
         }
         if chosen_sound.is_none()
@@ -393,7 +533,12 @@ impl PetGroup {
         pets[focus].cursor_poll_hz = poll;
         pets[focus].next_wake_ms = wake;
         pets[focus].sound_cue = sound_cue;
-        GroupFrame { pets, focus }
+        GroupFrame {
+            pets,
+            focus,
+            focus_timer: self.focus_timer.status(),
+            toy: self.toy,
+        }
     }
 }
 
@@ -467,5 +612,49 @@ impl PetEngine {
         if kind != Together::Sit && (kind != Together::FollowTrain || to != other) {
             self.turn.partner = Some(Point::new(other.x, other.y - self.config.size_px * 0.56));
         }
+    }
+
+    pub(super) fn chase_toy(&mut self, to: Point) {
+        if self.hold.is_some()
+            || self.press.is_some()
+            || self.current_priority() > InterruptPriority::Lure
+        {
+            return;
+        }
+        self.detach();
+        let gait = if self.config.reduced_motion {
+            ActionKind::Walk
+        } else {
+            ActionKind::Run
+        };
+        let step = self.hurry(gait, InterruptPriority::Lure, to, 180, 1_500);
+        self.force(vec![
+            step,
+            Step::still(ActionKind::Sit, InterruptPriority::Lure, 400),
+        ]);
+    }
+
+    pub(super) fn tap_toy(&mut self, toy_x: f32) {
+        if self.hold.is_some() || self.press.is_some() {
+            return;
+        }
+        self.face(toy_x);
+        self.force(vec![
+            Step::still(ActionKind::PawTap, InterruptPriority::Lure, 650),
+            Step::still(ActionKind::Sit, InterruptPriority::Autonomous, 1_200),
+        ]);
+    }
+
+    pub(super) fn celebrate_focus(&mut self) {
+        if self.hold.is_some()
+            || self.press.is_some()
+            || self.current_priority() > InterruptPriority::Lure
+        {
+            return;
+        }
+        self.force(vec![
+            Step::still(ActionKind::Stretch, InterruptPriority::Lure, 1_400),
+            Step::still(ActionKind::Sit, InterruptPriority::Autonomous, 2_000),
+        ]);
     }
 }

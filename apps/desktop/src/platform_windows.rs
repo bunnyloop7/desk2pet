@@ -1132,6 +1132,7 @@ impl Picture {
 
 pub struct WindowsBackend {
     pictures: Vec<Picture>,
+    toy_picture: Option<Picture>,
     input: Panel,
     tray: Tray,
     front_hook: HWINEVENTHOOK,
@@ -1188,6 +1189,7 @@ impl WindowsBackend {
         };
         Ok(Self {
             pictures: vec![picture],
+            toy_picture: None,
             input,
             tray,
             front_hook,
@@ -1527,6 +1529,9 @@ impl PlatformBackend for WindowsBackend {
             for picture in &self.pictures {
                 SetWindowDisplayAffinity(picture.picture.window, affinity);
             }
+            if let Some(toy) = &self.toy_picture {
+                SetWindowDisplayAffinity(toy.picture.window, affinity);
+            }
             SetWindowDisplayAffinity(self.input.window, affinity);
             self.hint = None;
         }
@@ -1717,6 +1722,44 @@ impl PlatformBackend for WindowsBackend {
                 null_mut(),
                 SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
             );
+        }
+    }
+
+    fn apply_toy(&mut self, toy: Option<&pet_core::ToyState>) {
+        let Some(toy) = toy else {
+            if let Some(picture) = self.toy_picture.as_mut() {
+                picture.picture.hide();
+                picture.gate.reset();
+            }
+            return;
+        };
+        if self.toy_picture.is_none() {
+            let Ok(picture) = Picture::new() else {
+                return;
+            };
+            unsafe {
+                SetWindowDisplayAffinity(picture.picture.window, self.affinity);
+            }
+            self.toy_picture = Some(picture);
+        }
+        let scale = self
+            .layout
+            .displays
+            .iter()
+            .find(|d| d.frame.contains(toy.position))
+            .or_else(|| self.layout.displays.iter().find(|d| d.is_primary))
+            .map_or(1.0, |d| d.scale_factor);
+        let frame = pet_render::build_toy_frame(toy);
+        let side = raster_side(frame.size_px, scale);
+        let (rect, residual) = self
+            .layout
+            .aligned_pixels(toy.bounds(), toy.position, scale);
+        if let Some(picture) = self.toy_picture.as_mut() {
+            if picture.draw(&frame, side, residual) {
+                self.frames += 1;
+            }
+            picture.picture.place(rect);
+            picture.picture.show();
         }
     }
 

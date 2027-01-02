@@ -63,6 +63,10 @@ impl FullscreenGuard {
         self.hidden
     }
 
+    pub fn is_fullscreen_active(&self) -> bool {
+        self.native || self.windows_signal || !self.borderless.is_empty()
+    }
+
     pub fn timed_hide_until(&self) -> Option<u64> {
         self.timed_hide.and_then(|hide| hide.until_ms)
     }

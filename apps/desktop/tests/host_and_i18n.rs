@@ -669,6 +669,11 @@ fn reaches_the_host(platform: PlatformConvention, action: MenuAction) {
         MenuAction::RemoveFriend | MenuAction::RemoveFriendAt(_) | MenuAction::Together(_) => {
             assert_eq!(rig.host.backend().pets.len(), 1)
         }
+        MenuAction::TossToy => assert!(rig.host.backend().last_toy.is_some()),
+        MenuAction::StartFocus(ms) => {
+            assert_eq!(rig.host.focus_status().map(|f| f.total_ms), Some(ms))
+        }
+        MenuAction::CancelFocus => assert!(rig.host.focus_status().is_none()),
         MenuAction::SetDirectGrab(enabled) => assert_eq!(stored.pet.direct_grab, enabled),
         MenuAction::SetHighRefresh(enabled) => assert_eq!(stored.uncapped_high_refresh, enabled),
         MenuAction::SetLook(look) => {
@@ -1700,5 +1705,65 @@ fn power_saver_and_launch_at_login_sync_real_os_state() {
             .notices()
             .iter()
             .any(|n| n.kind == NoticeKind::LaunchAtLoginUnavailable));
+    }
+}
+
+#[test]
+fn focus_timer_pauses_in_fullscreen_and_silently_completes_when_hidden() {
+    use pet_core::SoundCue;
+    for platform in [MAC, WINDOWS] {
+        let dir = TempDir::new("focus-timer");
+        let mut rig = Rig::start(&dir, mock(platform));
+        rig.menu(MenuAction::ToggleSound);
+        rig.menu(MenuAction::StartFocus(120_000));
+        assert!(rig.host.focus_status().is_some());
+        let tray = rig.host.tray_menu(rig.clock());
+        assert!(actions(&tray).contains(&MenuAction::CancelFocus));
+
+        rig.send(PlatformEvent::Fullscreen(FullscreenSignal::Native(true)));
+        rig.tick(16);
+        let before = rig.host.focus_status().unwrap();
+        assert!(before.paused);
+        rig.tick(30_000);
+        assert_eq!(
+            rig.host.focus_status().unwrap().remaining_ms,
+            before.remaining_ms
+        );
+
+        rig.send(PlatformEvent::Fullscreen(FullscreenSignal::Native(false)));
+        rig.tick(16);
+        assert!(!rig.host.focus_status().unwrap().paused);
+        rig.host.backend_mut().played_sounds.clear();
+        rig.tick(before.remaining_ms + 16);
+        assert!(rig.host.focus_status().is_none());
+        assert!(rig
+            .host
+            .backend()
+            .played_sounds
+            .contains(&SoundCue::FocusDone));
+
+        rig.host.backend_mut().played_sounds.clear();
+        rig.menu(MenuAction::StartFocus(60_000));
+        rig.menu(MenuAction::TimedHide(HidePreset::Minutes30));
+        rig.tick(65_000);
+        assert!(rig.host.focus_status().is_none());
+        assert!(rig.host.backend().played_sounds.is_empty());
+    }
+}
+
+#[test]
+fn tossing_a_toy_spawns_chases_and_returns_to_idle() {
+    for platform in [MAC, WINDOWS] {
+        let dir = TempDir::new("toy-toss");
+        let mut rig = Rig::start(&dir, mock(platform));
+        rig.tick(16);
+        assert!(rig.host.backend().last_toy.is_none());
+        rig.menu(MenuAction::TossToy);
+        assert!(rig.host.backend().last_toy.is_some());
+        rig.run(13_000);
+        assert!(
+            rig.host.backend().last_toy.is_none(),
+            "toy must expire cleanly so idle returns to 0fps"
+        );
     }
 }

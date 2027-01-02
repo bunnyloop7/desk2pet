@@ -60,8 +60,10 @@ export class Renderer {
   draw(result: Rendered): boolean {
     const pets = [...(result.others ?? [])];
     pets.splice(result.focus ?? 0, 0, result);
-    const key = result.step.visible ? JSON.stringify(pets.map(({ step, frame }) =>
-      [step.position, frame.size_px, frame.parts])) : 'hidden';
+    const key = result.step.visible ? JSON.stringify([
+      pets.map(({ step, frame }) => [step.position, frame.size_px, frame.parts]),
+      result.toy ?? null,
+    ]) : 'hidden';
     if (key === this.last) return false;
     this.last = key;
     this.draws.push(performance.now());
@@ -78,8 +80,44 @@ export class Renderer {
       const y = step.position.y - frame.size_px * (1 - GROUND_OFFSET);
       for (const part of [...frame.parts].sort((a, b) => a.z_index - b.z_index)) this.part(part, x, y);
     }
+    if (result.toy) this.drawToy(result.toy);
     ctx.globalAlpha = 1;
     return true;
+  }
+
+  private drawToy(toy: NonNullable<Rendered['toy']>): void {
+    const ctx = this.ctx;
+    const { x, y } = toy.position;
+    const r = toy.radius;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.fillStyle = 'rgba(31,24,27,0.22)';
+    ctx.beginPath();
+    ctx.ellipse(0, r * 0.85, r * 0.78, r * 0.22, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#e8685c';
+    ctx.strokeStyle = '#4b2427';
+    ctx.lineWidth = Math.max(1.5, Math.min(3, r * 0.14));
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = '#bf443c';
+    ctx.lineWidth = Math.max(1.2, Math.min(2.4, r * 0.11));
+    for (let i = 0; i < 3; i += 1) {
+      const a = toy.rotation + i * ((Math.PI * 2) / 3);
+      const s = Math.sin(a);
+      const c = Math.cos(a);
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.65 * c - r * 0.28 * s, -r * 0.65 * s + r * 0.28 * c);
+      ctx.quadraticCurveTo(0, -r * 0.18 * c, r * 0.65 * c - r * 0.12 * s, r * 0.65 * s + r * 0.12 * c);
+      ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(246,154,139,0.75)';
+    ctx.beginPath();
+    ctx.ellipse(-r * 0.3, -r * 0.32, r * 0.24, r * 0.15, -0.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
   private part(part: Part, x: number, y: number): void {

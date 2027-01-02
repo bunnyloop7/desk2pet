@@ -1,11 +1,13 @@
 pub mod action;
 pub mod config;
 pub mod engine;
+pub mod focus;
 pub mod fullscreen;
 pub mod geometry;
 pub mod interaction;
 pub mod lure;
 pub mod physics;
+pub mod toy;
 mod tracking;
 mod variation;
 pub use tracking::{Emote, SecondaryPose, TrackingPose, Turn};
@@ -22,6 +24,7 @@ pub use engine::{
     PetGroup, PetInput, PetStats, Rng64, ShellRequest, StepOutput, Temperament, Together,
     TrackedWindowEvent, FRAME_MS, MAX_PETS,
 };
+pub use focus::{FocusCommand, FocusStatus, FocusTimer, FOCUS_25_MIN_MS, FOCUS_50_MIN_MS};
 pub use fullscreen::{
     FullscreenAction, FullscreenGuard, WindowsFullscreenSignal, POLL_INTERVAL_MS,
 };
@@ -42,6 +45,7 @@ pub use physics::{
     foot_slide_error_px, hit_test_grab_zone, hold_milestone, stride_phase_for_distance, GrabZone,
     HoldMilestone, HoldPhysics, HoldPose, Release, HOLD_STEP_S, MAX_HOLD_FRAME_S, MAX_THROW_PX,
 };
+pub use toy::ToyState;
 pub use windows::{
     build_perch_surfaces, filter_perch_windows, is_perch_candidate, occludes, score_surfaces,
     subtract_occluded_spans, HeadroomPosture, PerchConfig, PerchSurface, PlatformConvention,

@@ -302,6 +302,10 @@ impl<B: PlatformBackend> DesktopHost<B> {
         Startup::Running(host)
     }
 
+    pub fn focus_status(&self) -> Option<pet_core::FocusStatus> {
+        self.engine.focus_status()
+    }
+
     pub fn backend(&self) -> &B {
         &self.backend
     }
@@ -431,6 +435,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
                 locked,
             ),
         );
+        crate::menu::insert_focus_menu(&mut items, locale, self.engine.focus_status());
         if let Some((status, at)) = items
             .first_mut()
             .and_then(|item| item.return_at_unix_ms.map(|at| (item, at)))
@@ -629,6 +634,7 @@ impl<B: PlatformBackend> DesktopHost<B> {
                 .apply_slot(index, index == group.focus, step, frame);
         }
         let output = &group.pets[group.focus];
+        self.backend.apply_toy(group.toy.as_ref());
         if let Some(cue) = output.sound_cue {
             self.backend.play_sound(cue);
         }
@@ -776,6 +782,23 @@ impl<B: PlatformBackend> DesktopHost<B> {
                 return;
             }
             MenuAction::Together(kind) => return self.engine.gather(kind),
+            MenuAction::TossToy => {
+                let origin = self.last_cursor.map(|c| c.pos);
+                self.engine.toss_toy(origin);
+                return;
+            }
+            MenuAction::StartFocus(duration_ms) => {
+                self.engine
+                    .apply_focus_command(pet_core::FocusCommand::Start(duration_ms));
+                self.menus_dirty = true;
+                return;
+            }
+            MenuAction::CancelFocus => {
+                self.engine
+                    .apply_focus_command(pet_core::FocusCommand::Cancel);
+                self.menus_dirty = true;
+                return;
+            }
             MenuAction::SetLook(look) => {
                 let current =
                     pet_render::PetLook::resolve(self.settings.pet.species, self.settings.look);

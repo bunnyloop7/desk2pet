@@ -73,6 +73,9 @@ pub enum MenuAction {
     RemoveFriend,
     RemoveFriendAt(usize),
     Together(pet_core::Together),
+    TossToy,
+    StartFocus(u64),
+    CancelFocus,
     SetActivityRange(ActivityRange),
     SetLiveliness(Liveliness),
     PinDisplay(Option<String>),
@@ -153,6 +156,7 @@ pub trait PlatformBackend {
     fn invalidate_surface(&mut self) {}
     fn watch_window(&mut self, _window_id: Option<u64>) {}
     fn sync_menus(&mut self, _tray: &[MenuItem], _pet_context: &[MenuItem]) {}
+    fn apply_toy(&mut self, _toy: Option<&pet_core::ToyState>) {}
     fn play_sound(&mut self, _cue: pet_core::SoundCue) {}
     fn query_launch_at_login(&self) -> crate::launch_login::LaunchAtLoginState {
         crate::launch_login::LaunchAtLoginState::Disabled

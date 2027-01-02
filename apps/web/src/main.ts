@@ -7,7 +7,7 @@ import { setupPetPicker } from './picker.ts';
 import { MAX_PETS, PET_LOOKS, PET_SIZE, petSize, type PetLook } from './types.ts';
 import { Renderer } from './renderer.ts';
 import { Recorder, ReplaySession, type Recording } from './replay.ts';
-import type { ActionKind, DisplayInfo, InputEvent, PetCommand, PetConfig, PetInput, Rendered, WindowEvent } from './types.ts';
+import type { ActionKind, DisplayInfo, FocusCommand, InputEvent, PetCommand, PetConfig, PetInput, Point, Rendered, WindowEvent } from './types.ts';
 import { loadModule, PetWasmClient } from './wasm.ts';
 
 const SEED = 20240611n;
@@ -108,6 +108,8 @@ async function start(): Promise<void> {
   let targetedWindowEvents: [number, WindowEvent][] = [];
   let commands: PetCommand[] = [];
   let together: PetInput['together'];
+  let focusCommand: FocusCommand | undefined;
+  let tossToy: Point | undefined;
   let windowsDirty = true;
   let displaysDirty = false;
   let configDirty = false;
@@ -233,6 +235,8 @@ async function start(): Promise<void> {
       hide,
       commands,
       together,
+      focus_command: focusCommand,
+      toss_toy: tossToy,
     };
     if (windowsDirty) input.windows = desktop.snapshot();
     if (displaysDirty) input.displays_changed = [display()];
@@ -241,6 +245,8 @@ async function start(): Promise<void> {
     targetedWindowEvents = [];
     commands = [];
     together = undefined;
+    focusCommand = undefined;
+    tossToy = undefined;
     windowsDirty = displaysDirty = configDirty = summon = hide = inputLost = false;
 
     if (!recording && input.events!.includes('PrimaryDown') && last?.step.input_window_enabled && overPet()) {
@@ -280,6 +286,15 @@ async function start(): Promise<void> {
     desktop.react(result.debug.inspection);
     const { step } = result;
     if (!replay && config.sound_enabled && step.sound_cue) audio.play(step.sound_cue);
+    const focusBtn = $<HTMLButtonElement>('#focus-timer');
+    if (result.focus_timer) {
+      const min = Math.max(1, Math.ceil(result.focus_timer.remaining_ms / 60_000));
+      focusBtn.textContent = t('focus.active').replace('{min}', String(min));
+      focusBtn.setAttribute('aria-pressed', 'true');
+    } else {
+      focusBtn.textContent = t('focus.start');
+      focusBtn.setAttribute('aria-pressed', 'false');
+    }
     const grab = !replay && step.input_window_enabled && overPet();
     document.body.dataset.cursor = !replay && step.hold ? 'grabbing' : grab ? 'grab'
       : !replay && step.cursor_shape === 'Hand' ? 'pointer' : 'default';
@@ -481,6 +496,7 @@ async function start(): Promise<void> {
     const command = (event.target as HTMLElement).closest('button')?.dataset.command;
     if (!command) return;
     if (command === 'hide') commands.push({ HideFor: HIDE_MS });
+    else if (command === 'toy') tossToy = { x: pointer.x, y: pointer.y };
     else if (command === 'exclude') {
       const app = desktop.owner(Number(menu.dataset.window));
       config.excluded_apps.push(app);
@@ -580,7 +596,12 @@ async function start(): Promise<void> {
       config.direct_grab = !config.direct_grab;
       store('directGrab', config.direct_grab ? '1' : '0');
     } else if (button.id === 'summon') summon = true;
-    else if (button.id === 'hide') hide = true;
+    else if (button.id === 'toss-toy') {
+      const area = display().work_area;
+      tossToy = { x: area.x + area.width * 0.5, y: area.y + area.height * 0.35 };
+    } else if (button.id === 'focus-timer') {
+      focusCommand = last?.focus_timer ? 'cancel' : { start: 25 * 60_000 };
+    } else if (button.id === 'hide') hide = true;
     else if (button.id === 'debug') {
       drawer.hidden = !drawer.hidden;
       button.setAttribute('aria-expanded', String(!drawer.hidden));
@@ -588,7 +609,7 @@ async function start(): Promise<void> {
     }
     press();
     if (set === 'range' || set === 'live' || button.id === 'battery' || button.id === 'sound' || button.id === 'direct-grab') reconfigure();
-    if (button.id === 'summon' || button.id === 'hide') {
+    if (button.id === 'summon' || button.id === 'hide' || button.id === 'toss-toy' || button.id === 'focus-timer') {
       leaveReplay();
       wake();
     }

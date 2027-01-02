@@ -292,22 +292,25 @@ fn drive<S: NativeShell>(
         if tick.quit || remaining == Some(Duration::ZERO) {
             return wakes;
         }
-        let next = host
-            .settings()
-            .timed_hide_until_unix_ms
-            .filter(|at| *at != crate::store::HIDE_UNTIL_SUMMONED)
-            .map(|at| {
-                (
-                    at.saturating_sub(now.unix_ms).div_ceil(60_000),
-                    now.utc_offset_minutes,
-                )
-            });
-        if host.take_menu_update() || countdown != next || menus.is_none() {
+        let next = (
+            host.settings()
+                .timed_hide_until_unix_ms
+                .filter(|at| *at != crate::store::HIDE_UNTIL_SUMMONED)
+                .map(|at| {
+                    (
+                        at.saturating_sub(now.unix_ms).div_ceil(60_000),
+                        now.utc_offset_minutes,
+                    )
+                }),
+            host.focus_status()
+                .map(|f| (f.remaining_ms.div_ceil(60_000), f.paused)),
+        );
+        if host.take_menu_update() || countdown != Some(next) || menus.is_none() {
             let current = (host.tray_menu(now), host.context_menu());
             if menus.as_ref() != Some(&current) {
                 host.backend_mut().sync_menus(&current.0, &current.1);
             }
-            countdown = next;
+            countdown = Some(next);
             menus = Some(current);
         }
         let refresh = menus

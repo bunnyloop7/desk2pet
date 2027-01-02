@@ -88,6 +88,23 @@ export interface PetConfig {
   convention: 'mac_os' | 'windows';
 }
 
+export interface FocusStatus {
+  remaining_ms: number;
+  total_ms: number;
+  paused: boolean;
+}
+
+export interface ToyState {
+  position: Point;
+  velocity: Point;
+  radius: number;
+  rotation: number;
+  expires_at_ms: number;
+  caught: boolean;
+}
+
+export type FocusCommand = { start: number } | 'cancel';
+
 export interface PetInput {
   now_ms: number;
   local_hour: number;
@@ -106,6 +123,8 @@ export interface PetInput {
   hide?: boolean;
   commands?: PetCommand[];
   together?: 'Look' | 'Sit' | 'Sleep' | 'FollowTrain';
+  focus_command?: FocusCommand;
+  toss_toy?: Point;
 }
 
 export interface StepOutput {
@@ -151,6 +170,8 @@ export interface Rendered {
   frame: { size_px: number; parts: Part[]; bounding_box: Rect };
   others?: Pick<Rendered, 'step' | 'frame'>[];
   focus?: number;
+  focus_timer?: FocusStatus;
+  toy?: ToyState;
   debug: {
     support?: Point;
     contact?: 'push' | 'traverse';

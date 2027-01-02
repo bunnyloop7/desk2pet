@@ -2,9 +2,9 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr::{null_mut, NonNull};
 
 use pet_core::{
-    DisplayInfo, FullscreenSignal, GrabZone, InputEvent, PerchSurface, PetCommand, PetConfig,
-    PetGroup, PetInput, Point, Rect, StepOutput, TrackedWindowEvent, WindowSnapshot,
-    WindowsFullscreenSignal,
+    DisplayInfo, FocusCommand, FocusStatus, FullscreenSignal, GrabZone, InputEvent, PerchSurface,
+    PetCommand, PetConfig, PetGroup, PetInput, Point, Rect, StepOutput, ToyState,
+    TrackedWindowEvent, WindowSnapshot, WindowsFullscreenSignal,
 };
 use pet_render::{build_frame_with_look, PetAppearance, PetLook, PetVisualFrame};
 use serde::{Deserialize, Serialize};
@@ -87,6 +87,8 @@ struct Input {
     hide: bool,
     commands: Vec<PetCommand>,
     together: Option<pet_core::Together>,
+    focus_command: Option<FocusCommand>,
+    toss_toy: Option<Point>,
 }
 
 impl Default for Input {
@@ -112,6 +114,8 @@ impl Default for Input {
             hide: false,
             commands: Vec::new(),
             together: None,
+            focus_command: None,
+            toss_toy: None,
         }
     }
 }
@@ -151,6 +155,10 @@ struct Rendered<'a> {
     others: Vec<Companion>,
     #[serde(skip_serializing_if = "Option::is_none")]
     focus: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    focus_timer: Option<FocusStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    toy: Option<ToyState>,
 }
 
 #[derive(Serialize)]
@@ -231,6 +239,12 @@ fn render(handle: &mut D2pHandle, json: &[u8]) -> Result<Vec<u8>, String> {
     if let Some(kind) = input.together {
         handle.engine.gather(kind);
     }
+    if let Some(cmd) = input.focus_command {
+        handle.engine.apply_focus_command(cmd);
+    }
+    if let Some(origin) = input.toss_toy {
+        handle.engine.toss_toy(Some(origin));
+    }
     let group = handle.engine.step(&input.into());
     let pets = handle.engine.pets();
     let mut all: Vec<_> = group
@@ -269,6 +283,8 @@ fn render(handle: &mut D2pHandle, json: &[u8]) -> Result<Vec<u8>, String> {
         debug,
         others: all,
         focus,
+        focus_timer: group.focus_timer,
+        toy: group.toy,
     })
     .map_err(|e| e.to_string())
 }
