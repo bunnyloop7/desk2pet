@@ -6,13 +6,17 @@
 
 ## 한국어
 
-창 위에서 졸다가 커서가 움직이면 귀를 쫑긋하는 바탕화면 펫입니다. Windows와 macOS에서 최대 다섯 마리와 함께 지낼 수 있습니다. 웹 놀이터에서는 창을 움직이고 펫을 들어 올리며 놀 수 있습니다.
+창 위에서 졸다가 커서가 움직이면 귀를 쫑긋하는 바탕화면 펫입니다. Windows와 macOS에서 6종 18개 디자인 중 최대 여덟 마리(같은 펫 중복 가능)와 함께 지낼 수 있습니다. 웹 놀이터에서는 창을 움직이고 펫을 들어 올리며 놀 수 있습니다.
 
-고양이는 살금살금 다가와 앞발을 내밉니다. 강아지는 코를 바닥에 대고 냄새를 쫓다가 놀자는 자세를 취합니다. 토끼는 뒷발로 바닥을 차고 뛰며 가끔 공중에서 몸을 비틉니다.
+고양이는 살금살금 다가와 앞발을 내밉니다. 강아지는 코를 바닥에 대고 냄새를 쫓다가 놀자는 자세를 취합니다. 토끼는 뒷발로 바닥을 차고 뛰며 가끔 공중에서 몸을 비틉니다. 여우, 곰, 햄스터도 각기 다른 보폭과 몸 특성으로 움직입니다.
 
 ### 같이 놀기
 
-- **친구 추가** — 트레이, 메뉴 막대 또는 펫의 우클릭 메뉴에서 **친구 추가**를 고르세요. 웹에서는 **친구**를 누르세요. 함께 나란히 앉거나 서로 바라보고 붙어서 잘 수 있습니다. 스스로 움직일 때는 친구가 앉을 자리를 피하고, 크기를 키우면 바닥에 앉은 친구들이 간격을 넓힙니다. 마지막에 추가한 친구부터 보낼 수 있고, 다시 켜면 대표 펫만 남습니다.
+- **친구 추가** — 트레이, 메뉴 막대 또는 펫의 우클릭 메뉴에서 **친구 추가**를 고르세요. 웹에서는 **친구**를 누르세요. 같은 펫을 여러 마리 추가할 수 있고, 나란히 앉기·서로 바라보기·붙어서 자기·기차놀이 줄서기를 함께 합니다. 스스로 움직일 때는 친구가 앉을 자리를 피하고, 크기를 키우면 바닥에 앉은 친구들이 간격을 넓힙니다. 원하는 친구만 골라 보낼 수 있고, 구성한 친구 목록은 다시 켜도 유지됩니다.
+- **장난감 굴리기** — 트레이·우클릭 메뉴 또는 웹에서 **장난감 굴리기**를 고르면 클릭이 통과하는 털실 공이 튀어 오릅니다. 가까운 펫이 쫓아가 앞발로 톡 친 뒤 자동으로 사라집니다.
+- **집중 타이머** — 트레이 또는 웹에서 25분/50분 집중 타이머를 켤 수 있습니다. 수면이나 전체화면에서는 자동으로 멈추고, 시간 정해 숨기기 중에는 소리 없이 조용히 끝납니다.
+- **그림 묶음 불러오기** — 표준 46장 PNG 그림 묶음 폴더를 선택하면 스크립트나 실행 파일은 모두 차단한 채 PNG 그림만 로컬로 불러옵니다. 원작자의 이용 조건을 확인하고 사용하세요.
+- **소리** — 기본은 꺼짐입니다. 트레이나 웹에서 **소리**를 켜면 쓰다듬기·앞발 치기·들기·착지·부르기·집중 완료 때 종별 절차적 음향이 부드럽게 재생됩니다. 숨김·전체화면 중에는 소리가 나지 않습니다.
 - **매달리기와 밀기** — 활성 창의 아랫변 바로 안쪽에서 `Shift`를 약 0.6초간 누르면 펫이 매달려 옆으로 이동합니다. 왼쪽이나 오른쪽 변에서는 창을 미는 시늉을 합니다. 창은 그대로 있습니다. 펫이 들어갈 여유가 있는 창에서 시도하세요.
 - **자리 짚기** — 창 안에서 원하는 상자의 윗변을 가리키고 `Shift`를 약 0.6초간 누르세요. 펫이 그 높이에 잠시 앉습니다. 창을 움직이면 몸이 뒤따라 기울고, 입력을 시작하면 자리를 비웁니다.
 - **구경하기** — 가까운 Dock이나 작업 표시줄에 커서를 잠깐 멈춰 보세요. 웹 놀이터에서는 작업창의 물고기, 화분, 털실도 반응합니다. 데스크톱에서는 커서와 창의 위치를 사용합니다. 다른 앱의 화면이나 글자를 읽지 않습니다.
@@ -47,13 +51,17 @@ npm --prefix apps/web run dev
 
 ## English
 
-A desktop pet that dozes on window ledges and perks up when your pointer moves. Choose up to five pets from nine designs on Windows or macOS, or try picking up a pet and moving windows in the web playground.
+A desktop pet that dozes on window ledges and perks up when your pointer moves. Choose up to eight pets (including duplicates) from 18 designs across six species on Windows or macOS, or try picking up a pet and moving windows in the web playground.
 
-Cats creep closer and reach out a paw. Dogs follow a scent and bow to invite play. Rabbits push off with both hind feet and sometimes twist in midair.
+Cats creep closer and reach out a paw. Dogs follow a scent and bow to invite play. Rabbits push off with both hind feet and sometimes twist in midair. Foxes, bears and hamsters each bring their own stride and body physics.
 
 ### Play and controls
 
-- **Add a friend** — Choose **Add a friend** in the tray, menu bar or a pet’s right-click menu. On the web, open **Friends**. Have them sit side by side, look at each other or nap together. Roaming pets look for a free landing spot. When you increase their size, pets on the floor spread out to make room. You can remove the last friend you added. Only the main pet returns after a restart.
+- **Add a friend** — Choose **Add a friend** in the tray, menu bar or a pet’s right-click menu. On the web, open **Friends**. You can add multiple copies of the same pet and gather them to sit side by side, look at each other, nap together or follow in a train. Roaming pets look for a free landing spot, and growing pets on the floor spread out to make room. Dismiss any individual friend, and your roster persists across restarts.
+- **Toss a toy** — Pick **Toss a toy** from the tray, right-click menu or web toolbar to roll a click-through yarn ball. The nearest pet chases and bats it before the ball fades back to 0fps rest.
+- **Focus timer** — Start a calm 25- or 50-minute focus session from the tray or web toolbar. It pauses automatically during sleep and fullscreen, stays silent during timed hide, and ends with a gentle stretch.
+- **Import sprite pack** — Load a local folder of standard 46-frame PNG sprites. Scripts and executables are strictly ignored, files stay on your machine, and built-in pets remain one click away. Check the original creator's terms before using third-party artwork.
+- **Sound** — Off by default. Enable **Sound** from the tray or web toolbar for soft, zero-asset synthesized species cues on stroking, paw-taps, lifting, landing, summoning and focus completion (always silent while hidden or in fullscreen).
 - **Hang or push** — Hold `Shift` for about 0.6 seconds just inside the bottom edge of the active window. Your pet swings along the underside. Try the left or right edge to see it pretend to push. The window stays put. Leave enough space outside the edge for your pet.
 - **Point out a seat** — Aim at the top of a box inside a window and hold `Shift` still for about 0.6 seconds. Your pet sits there briefly, leans when the window moves and steps aside when you type.
 - **Explore** — Pause over the nearby Dock or taskbar. In the web playground, try the fish, plant and yarn in the Workspace window. The desktop app uses pointer and window positions. It does not read the contents of other apps.
