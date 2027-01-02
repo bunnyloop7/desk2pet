@@ -245,3 +245,71 @@ fn growing_at_the_edge_uses_available_width_without_swapping_friends() {
         assert!((pet.position.x - (120. + index as f32 * 216.)).abs() < 0.01);
     }
 }
+
+#[test]
+fn crowded_desktops_still_allow_independent_walks() {
+    for width in [1024., 1280., 1500.] {
+        let (mut g, mut i) = group();
+        let mut config = g.config().clone();
+        config.size_px = 320.;
+        g.set_config(config);
+        let area = Rect::new(0., 0., width, 950.);
+        i.displays_changed = Some(vec![common::display("main", area, area)]);
+        i.summon = true;
+        g.step(&i);
+        i.displays_changed = None;
+        i.summon = false;
+        let mut walkers = [false; MAX_PETS];
+        for _ in 0..6_000 {
+            i.now_ms += 100;
+            for (moved, p) in walkers.iter_mut().zip(g.step(&i).pets) {
+                assert!((160.0..=width - 160.).contains(&p.position.x));
+                *moved |= p.priority == InterruptPriority::Autonomous
+                    && matches!(p.action, ActionKind::Walk | ActionKind::Run);
+            }
+        }
+        assert!(walkers.into_iter().all(|v| v), "{width}: {walkers:?}");
+    }
+}
+
+#[test]
+fn resizing_while_holding_or_running_clears_obsolete_motion() {
+    for grabbed in [true, false] {
+        let (mut g, mut i) = group();
+        let mut out = g.step(&i);
+        if grabbed {
+            let point = out.pets[0].position;
+            i.cursor = Point::new(point.x, point.y - 60.);
+            i.shift_down = true;
+            i.primary_down = true;
+            i.events.push(InputEvent::PrimaryDown);
+            i.now_ms += 16;
+            g.step(&i);
+            i.events.clear();
+            i.cursor.x += 20.;
+            i.now_ms += 100;
+            out = g.step(&i);
+            assert!(out.pets[out.focus].hold.is_some());
+        } else {
+            i.summon = true;
+            i.now_ms += 16;
+            out = g.step(&i);
+            assert!(out.pets.iter().any(|p| p.action == ActionKind::Run));
+            i.summon = false;
+        }
+        let mut config = g.config().clone();
+        config.size_px = 240.;
+        g.set_config(config);
+        i.now_ms += 16;
+        let after = g.step(&i);
+        if grabbed {
+            assert!(after.pets[after.focus]
+                .requests
+                .contains(&ShellRequest::ClearStuckHold));
+        }
+        assert!(after
+            .pets
+            .iter()
+            .all(|p| p.hold.is_none() && p.action != ActionKind::Run));
+    }
+}

@@ -808,11 +808,15 @@ impl PetEngine {
     }
 
     fn allowed_displays(&self) -> &[DisplayInfo] {
+        self.allowed_on(&self.displays)
+    }
+
+    fn allowed_on<'a>(&self, displays: &'a [DisplayInfo]) -> &'a [DisplayInfo] {
         self.config
             .pinned_display_id
             .as_deref()
-            .and_then(|id| display_by_id(&self.displays, id))
-            .map_or(&self.displays[..], std::slice::from_ref)
+            .and_then(|id| display_by_id(displays, id))
+            .map_or(displays, std::slice::from_ref)
     }
 
     fn clamp(&self, point: Point) -> Point {
@@ -821,9 +825,13 @@ impl PetEngine {
     }
 
     fn area_at(&self, position: Point) -> Rect {
+        self.area_on(position, &self.displays)
+    }
+
+    fn area_on(&self, position: Point, displays: &[DisplayInfo]) -> Rect {
         let size = self.config.size_px;
         let body = Rect::new(position.x - size / 2.0, position.y - size, size, size);
-        display_for_rect(self.allowed_displays(), &body)
+        display_for_rect(self.allowed_on(displays), &body)
             .map_or(Rect::new(0.0, 0.0, size, size), |d| d.work_area)
     }
 
@@ -1380,16 +1388,27 @@ impl PetEngine {
                 point
             }
         };
-        let to = candidate(x);
-        if self.room_at(to) {
-            return to;
+        let mut best = candidate(x);
+        let mut space = self.clearance(best);
+        let size = self.config.size_px;
+        if space >= size * 0.75 {
+            return best;
         }
-        let opposite = if x > self.position.x { -reach } else { reach };
-        let alternate = candidate((self.position.x + opposite).clamp(low, high.max(low)));
-        if self.position.distance_to(alternate) < self.config.size_px * 0.1 {
-            return to;
+        for part in (1..=10).rev() {
+            let dx = reach * part as f32 / 10.;
+            for offset in [dx, -dx] {
+                let next = candidate((self.position.x + offset).clamp(low, high.max(low)));
+                let available = self.clearance(next);
+                if available > space && self.position.distance_to(next) >= size * 0.1 {
+                    best = next;
+                    space = available;
+                    if space >= size * 0.75 {
+                        return best;
+                    }
+                }
+            }
         }
-        alternate
+        best
     }
 
     fn plan(&mut self, kind: ActionKind) -> Vec<Step> {
@@ -1581,8 +1600,9 @@ impl PetEngine {
             let steps = self.plan(kind);
             if steps
                 .iter()
-                .filter_map(|step| step.to)
-                .any(|to| !self.room_at(to))
+                .rev()
+                .find_map(|step| step.to)
+                .is_some_and(|to| !self.room_at(to))
             {
                 continue;
             }

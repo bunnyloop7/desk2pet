@@ -203,15 +203,14 @@ impl PetGroup {
         self.together = Some(kind);
     }
 
-    fn arrange(&mut self, kind: Together, at: Point) {
+    fn arrange(&mut self, kind: Together, at: Point, area: Rect) {
         let first = &self.pets[0];
-        let area = first.area_at(at);
         let size = first.config.size_px;
         let n = self.pets.len();
         let room = (area.width - size).max(0.);
         let gap = row_gap(size, room, n, kind == Together::Sleep);
         let width = gap * (n - 1) as f32;
-        let left = area.left() + size * 0.5;
+        let left = area.left() + size.min(area.width) * 0.5;
         let start = left + (at.x - width * 0.5 - left).clamp(0., (room - width).max(0.));
         let point = |i: usize| Point::new(start + gap * i as f32, area.bottom());
         for (i, pet) in self.pets.iter_mut().enumerate() {
@@ -220,7 +219,7 @@ impl PetGroup {
             } else {
                 i - 1
             };
-            pet.turn.formation = Some((kind, pet.clamp(point(i)), point(other)));
+            pet.turn.formation = Some((kind, point(i), point(other)));
         }
     }
 
@@ -269,20 +268,25 @@ impl PetGroup {
         }
         let together = self.together.take();
         if self.pets.len() > 1 {
+            let first = &self.pets[0];
+            let displays = input.displays_changed.as_deref().unwrap_or(&first.displays);
             if input.summon {
-                self.arrange(Together::Sit, input.cursor);
+                self.arrange(
+                    Together::Sit,
+                    input.cursor,
+                    first.area_on(input.cursor, displays),
+                );
             } else if let Some(kind) = together {
-                let first = &self.pets[0];
                 let mut anchor = first.position;
-                let area = first.area_at(anchor);
+                let area = first.area_on(anchor, displays);
                 let mut count = 1;
                 for pet in self.pets.iter().skip(1) {
-                    if pet.area_at(pet.position) == area {
+                    if pet.area_on(pet.position, displays) == area {
                         count += 1;
                         anchor.x += (pet.position.x - anchor.x) / count as f32;
                     }
                 }
-                self.arrange(kind, anchor);
+                self.arrange(kind, anchor, area);
             }
         }
         let mut cache = None;
@@ -337,13 +341,34 @@ impl PetGroup {
 }
 
 impl PetEngine {
-    pub(super) fn room_at(&self, point: Point) -> bool {
-        let gap = self.config.size_px * 0.75;
+    pub(super) fn clearance(&self, point: Point) -> f32 {
         self.turn
             .destinations
             .iter()
             .flatten()
-            .all(|other| (other.x - point.x).abs() >= gap || (other.y - point.y).abs() >= gap)
+            .map(|p| (p.x - point.x).abs().max((p.y - point.y).abs()))
+            .fold(f32::INFINITY, f32::min)
+    }
+
+    pub(super) fn room_at(&self, point: Point) -> bool {
+        let distance = self.clearance(point);
+        let size = self.config.size_px;
+        if distance >= size * 0.75 {
+            return true;
+        }
+        let area = self.area_at(point);
+        let neighbors = self
+            .turn
+            .destinations
+            .iter()
+            .flatten()
+            .filter(|p| {
+                p.x >= area.left() && p.x <= area.right() && (p.y - point.y).abs() < size * 0.75
+            })
+            .count();
+        let room = (area.width - size).max(0.);
+        let spacing = room / neighbors.max(1) as f32;
+        distance >= (spacing * 0.5).min(size * 0.75)
     }
 
     fn roaming(&self) -> bool {
