@@ -65,14 +65,24 @@ export const PET_LOOKS = [
 ] as const;
 export type PetLook = (typeof PET_LOOKS)[number];
 
+export type SoundCue =
+  | 'land'
+  | 'summon'
+  | 'focus_done'
+  | { stroke: string }
+  | { paw_tap: string }
+  | { grab: string };
+
 export interface PetConfig {
   look?: PetLook;
   friends?: PetLook[];
   activity_range: 'quiet' | 'normal' | 'free';
   liveliness: 'quiet' | 'normal' | 'active';
   size_px: number;
+  sound_enabled?: boolean;
   reduced_motion: boolean;
   on_battery: boolean;
+  power_saver?: boolean;
   direct_grab?: boolean;
   excluded_apps: string[];
   convention: 'mac_os' | 'windows';
@@ -108,6 +118,7 @@ export interface StepOutput {
   input_window_enabled: boolean;
   cursor_shape: 'Default' | 'Hand';
   interest: number;
+  sound_cue?: SoundCue;
   requests: ShellRequest[];
   next_wake_ms: number | null;
 }

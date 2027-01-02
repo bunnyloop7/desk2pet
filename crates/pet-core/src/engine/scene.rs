@@ -78,7 +78,7 @@ impl PetEngine {
                 .allowed_displays()
                 .iter()
                 .any(|d| d.dock_rect.is_some())
-            && !self.config.on_battery
+            && !self.config.is_power_saving()
             && !self.config.reduced_motion
             && self.config.liveliness != Liveliness::Quiet
             && self.config.activity_range != ActivityRange::Quiet
@@ -128,7 +128,7 @@ impl PetEngine {
         }
         let pointed = input.shift_down && self.config.modifier_override_enabled;
         if !pointed
-            && (self.config.on_battery
+            && (self.config.is_power_saving()
                 || self.guard.is_working(self.now_ms)
                 || self.config.activity_range == ActivityRange::Quiet
                 || self.config.liveliness == Liveliness::Quiet)

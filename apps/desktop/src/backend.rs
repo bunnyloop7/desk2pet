@@ -26,6 +26,7 @@ pub struct CursorSample {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PlatformEnvironment {
     pub on_battery: bool,
+    pub power_saver: bool,
     pub reduced_motion: bool,
 }
 
@@ -86,6 +87,7 @@ pub enum MenuAction {
     SetHighRefresh(bool),
     SetModifier(bool),
     SetReducedMotion(bool),
+    SetLaunchAtLogin(bool),
     OpenSettings,
     SkipGuide,
     ReplayGuide,
@@ -151,4 +153,11 @@ pub trait PlatformBackend {
     fn invalidate_surface(&mut self) {}
     fn watch_window(&mut self, _window_id: Option<u64>) {}
     fn sync_menus(&mut self, _tray: &[MenuItem], _pet_context: &[MenuItem]) {}
+    fn play_sound(&mut self, _cue: pet_core::SoundCue) {}
+    fn query_launch_at_login(&self) -> crate::launch_login::LaunchAtLoginState {
+        crate::launch_login::LaunchAtLoginState::Disabled
+    }
+    fn set_launch_at_login(&mut self, enabled: bool) -> Result<bool, String> {
+        Ok(enabled)
+    }
 }

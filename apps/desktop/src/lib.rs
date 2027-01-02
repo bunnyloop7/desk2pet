@@ -5,6 +5,7 @@ pub mod guide;
 pub mod host;
 pub mod i18n;
 pub mod instance;
+pub mod launch_login;
 pub mod menu;
 pub mod menu_dispatch;
 pub mod mock;

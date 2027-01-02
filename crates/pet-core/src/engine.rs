@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::action::{
     ActionKind, BlendState, Facing, InterruptPriority, MicroMotionScheduler, MicroWindow,
-    MovementMode, OverlayMicroMotion, BLEND_MS,
+    MovementMode, OverlayMicroMotion, SoundCue, BLEND_MS,
 };
 use crate::config::{ActivityRange, BodyProfile, Liveliness, PetConfig};
 use crate::fullscreen::{FullscreenAction, FullscreenGuard, WindowsFullscreenSignal};
@@ -296,6 +296,8 @@ pub struct StepOutput {
     pub interest: f32,
     pub cursor_poll_hz: u16,
     pub decision: Option<ActionKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sound_cue: Option<SoundCue>,
     pub requests: Vec<ShellRequest>,
     pub next_wake_ms: Option<u64>,
 }
@@ -443,6 +445,7 @@ pub struct PetEngine {
     settle_until_ms: Option<u64>,
     shakes: VecDeque<(u64, f32)>,
     summon_pending: bool,
+    pending_sound: Option<SoundCue>,
     requests: Vec<ShellRequest>,
 }
 
@@ -507,6 +510,7 @@ impl PetEngine {
             settle_until_ms: None,
             shakes: VecDeque::new(),
             summon_pending: false,
+            pending_sound: None,
             requests: Vec::new(),
         };
         let start = engine
@@ -932,6 +936,11 @@ impl PetEngine {
                 ActionKind::PawTap => self.secondary.kick_tap(),
                 _ => {}
             }
+        }
+        match step.action {
+            ActionKind::Land | ActionKind::Splat => self.cue_sound(SoundCue::Land),
+            ActionKind::PawTap => self.cue_sound(SoundCue::PawTap(self.config.species)),
+            _ => {}
         }
         self.action = step.action;
         self.priority = step.priority;
@@ -1712,7 +1721,7 @@ impl PetEngine {
         if bias == CircadianBias::default()
             && self.walks_since_run > 0
             && self.last_autonomous != Some(Walk)
-            && !self.config.on_battery
+            && !self.config.is_power_saving()
             && self.config.activity_range != ActivityRange::Quiet
             && self.config.effective_liveliness() != Liveliness::Quiet
         {
@@ -1983,6 +1992,9 @@ impl PetEngine {
             return;
         }
         self.begin_hold(zone, 0);
+        if self.hold.as_ref().is_some_and(|h| !h.asleep) {
+            self.cue_sound(SoundCue::Grab(self.config.species));
+        }
         self.force(vec![Step::still(
             ActionKind::GrabStart,
             InterruptPriority::Hold,
@@ -2255,6 +2267,7 @@ impl PetEngine {
         if self.current_priority() > InterruptPriority::Summon {
             return;
         }
+        self.cue_sound(SoundCue::Summon);
         let to = self.beside_cursor();
         self.detach();
         if self.position.distance_to(to) > 1_200.0 {
@@ -2763,6 +2776,7 @@ impl PetEngine {
         };
         if started {
             self.stats.comfort = (self.stats.comfort + 0.025).min(1.);
+            self.cue_sound(SoundCue::Stroke(self.config.species));
         }
         let angle = t * std::f32::consts::PI;
         let weight = angle.sin().powi(2);
@@ -2840,7 +2854,11 @@ impl PetEngine {
                 ..Default::default()
             };
         }
-        let power = if self.config.on_battery { 2.0 } else { 1.0 };
+        let power = if self.config.is_power_saving() {
+            2.0
+        } else {
+            1.0
+        };
         let window = MicroWindow {
             now_ms: self.now_ms,
             rest_until_ms: self.ends_ms.saturating_sub(200),
@@ -3060,8 +3078,20 @@ impl PetEngine {
             interest: self.lure.interest,
             cursor_poll_hz: poll,
             decision: self.decision,
+            sound_cue: if !self.hidden && self.config.sound_enabled {
+                self.pending_sound.take()
+            } else {
+                self.pending_sound = None;
+                None
+            },
             requests: std::mem::take(&mut self.requests),
             next_wake_ms,
+        }
+    }
+
+    pub(super) fn cue_sound(&mut self, cue: SoundCue) {
+        if self.config.sound_enabled && !self.hidden && !self.fullscreen.is_hidden() {
+            self.pending_sound = Some(cue);
         }
     }
 }

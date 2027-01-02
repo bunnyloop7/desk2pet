@@ -26,6 +26,7 @@ Usage: pet-desktop <OPTION>
   --smoke-native [SECONDS]
                   Run the native window host in a temporary folder, then exit (default 2)
   --run           Show the pet (also the default without an option)
+  --autostart     Start silently at login (suppresses onboarding & settings popup)
 
 The native window mode is available on macOS and Windows.";
 
@@ -51,7 +52,8 @@ fn main() -> ExitCode {
             Some(duration) => native::smoke(duration),
             None => return usage(),
         },
-        [] | ["--run"] => native::run(),
+        [] | ["--run"] => native::run(false),
+        ["--autostart"] => native::run(true),
         _ => return usage(),
     };
     match result {
@@ -85,8 +87,8 @@ mod native {
     #[cfg(target_os = "windows")]
     use pet_desktop::platform_windows::WindowsBackend as Backend;
 
-    pub fn run() -> Result<(), String> {
-        native::run(Backend::new, super::data_paths()?)
+    pub fn run(autostart: bool) -> Result<(), String> {
+        native::run_with_mode(Backend::new, super::data_paths()?, autostart)
     }
 
     pub fn smoke(duration: Duration) -> Result<(), String> {
@@ -107,7 +109,7 @@ mod native {
     const UNSUPPORTED: &str =
         "the native window mode is available on macOS and Windows only; try --smoke-mock";
 
-    pub fn run() -> Result<(), String> {
+    pub fn run(_autostart: bool) -> Result<(), String> {
         println!("{UNSUPPORTED}");
         Ok(())
     }

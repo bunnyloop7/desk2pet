@@ -1,9 +1,11 @@
+pub mod audio;
 mod looks;
 pub mod palette;
 pub mod pose;
 pub mod raster;
 pub mod scene;
 
+pub use audio::{encode_wav, synthesize_pcm, synthesize_wav, SAMPLE_RATE};
 pub use looks::PetLook;
 pub use palette::{
     BodyShape, CatAppearance, Color, EarShape, Palette, PetAppearance, StrideShape, TailShape,

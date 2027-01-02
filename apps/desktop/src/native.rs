@@ -218,6 +218,7 @@ fn open<S: NativeShell>(
     shell: S,
     paths: AppPaths,
     server: InstanceServer,
+    launched_automatically: bool,
     started: Instant,
 ) -> Result<Opened<S>, String> {
     let signaled = Arc::new(AtomicBool::new(false));
@@ -228,7 +229,7 @@ fn open<S: NativeShell>(
         wake();
     }));
     let now = clock(&shell, started);
-    match DesktopHost::start(paths, shell, Some(server), false, now) {
+    match DesktopHost::start(paths, shell, Some(server), launched_automatically, now) {
         Startup::Running(host) => Ok((host, signaled)),
         Startup::CrashLoopStopped => Err("stopped after repeated crashes".to_string()),
     }
@@ -327,7 +328,7 @@ fn drive<S: NativeShell>(
         );
         let period = frame_period(
             host.settings().uncapped_high_refresh,
-            host.engine_config().on_battery,
+            host.engine_config().is_power_saving(),
             shell.max_refresh_hz(),
         );
         let animating = tick.visible
@@ -347,12 +348,20 @@ pub fn run<S: NativeShell>(
     create: impl FnOnce() -> Result<S, String>,
     paths: AppPaths,
 ) -> Result<(), String> {
+    run_with_mode(create, paths, false)
+}
+
+pub fn run_with_mode<S: NativeShell>(
+    create: impl FnOnce() -> Result<S, String>,
+    paths: AppPaths,
+    launched_automatically: bool,
+) -> Result<(), String> {
     let AcquireResult::Primary(server) = acquire(paths.dir())? else {
         println!("pet-desktop is already running; it has been asked to show the pet");
         return Ok(());
     };
     let started = Instant::now();
-    let (mut host, _) = open(create()?, paths, server, started)?;
+    let (mut host, _) = open(create()?, paths, server, launched_automatically, started)?;
     for notice in host.notices() {
         eprintln!("{}", notice.text);
     }
@@ -408,7 +417,7 @@ fn smoke_in<S: NativeShell>(
         return Err("a fresh folder already had a running instance".to_string());
     };
     let started = Instant::now();
-    let (mut host, signaled) = open(create()?, AppPaths::at(dir.clone()), server, started)?;
+    let (mut host, signaled) = open(create()?, AppPaths::at(dir.clone()), server, false, started)?;
     relaunch_wakes(&mut host, &signaled, dir)?;
     let wakes = drive(&mut host, started, Some(duration));
     let mut pet_buttons = 0;

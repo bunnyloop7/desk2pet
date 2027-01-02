@@ -1,4 +1,5 @@
 import './style.css';
+import { PetAudio } from './audio.ts';
 import { PlaygroundClock } from './clock.ts';
 import { Desktop } from './desktop.ts';
 import { dictionaries, type Key, type Lang } from './i18n.ts';
@@ -59,6 +60,7 @@ async function start(): Promise<void> {
   const drawer = $('#drawer');
   const menu = $('#menu');
   const renderer = new Renderer($<HTMLCanvasElement>('#pet'));
+  const audio = new PetAudio();
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const size = $<HTMLInputElement>('#pet-size');
   const readout = $<HTMLOutputElement>('#size-value');
@@ -85,12 +87,14 @@ async function start(): Promise<void> {
     }
   })();
   const initialDirectGrab = stored('directGrab') !== '0';
+  const initialSound = stored('sound') === '1';
   const config: PetConfig = {
     look: initialLook,
     friends: savedFriends,
     activity_range: 'normal',
     liveliness: 'normal',
     size_px: initialSize,
+    sound_enabled: initialSound,
     reduced_motion: reduced.matches,
     on_battery: false,
     direct_grab: initialDirectGrab,
@@ -147,6 +151,7 @@ async function start(): Promise<void> {
       button.setAttribute('aria-pressed', String(button.value === value));
     }
     $('#battery').setAttribute('aria-pressed', String(config.on_battery));
+    $('#sound').setAttribute('aria-pressed', String(Boolean(config.sound_enabled)));
     $('#direct-grab').setAttribute('aria-pressed', String(Boolean(config.direct_grab)));
   };
   const desktop = new Desktop($('#windows'), {
@@ -274,6 +279,7 @@ async function start(): Promise<void> {
     renderer.draw(result);
     desktop.react(result.debug.inspection);
     const { step } = result;
+    if (!replay && config.sound_enabled && step.sound_cue) audio.play(step.sound_cue);
     const grab = !replay && step.input_window_enabled && overPet();
     document.body.dataset.cursor = !replay && step.hold ? 'grabbing' : grab ? 'grab'
       : !replay && step.cursor_shape === 'Hand' ? 'pointer' : 'default';
@@ -567,7 +573,10 @@ async function start(): Promise<void> {
     } else if (set === 'range') config.activity_range = button.value as PetConfig['activity_range'];
     else if (set === 'live') config.liveliness = button.value as PetConfig['liveliness'];
     else if (button.id === 'battery') config.on_battery = !config.on_battery;
-    else if (button.id === 'direct-grab') {
+    else if (button.id === 'sound') {
+      config.sound_enabled = !config.sound_enabled;
+      store('sound', config.sound_enabled ? '1' : '0');
+    } else if (button.id === 'direct-grab') {
       config.direct_grab = !config.direct_grab;
       store('directGrab', config.direct_grab ? '1' : '0');
     } else if (button.id === 'summon') summon = true;
@@ -578,7 +587,7 @@ async function start(): Promise<void> {
       if (last) telemetry(replay?.current ?? last);
     }
     press();
-    if (set === 'range' || set === 'live' || button.id === 'battery' || button.id === 'direct-grab') reconfigure();
+    if (set === 'range' || set === 'live' || button.id === 'battery' || button.id === 'sound' || button.id === 'direct-grab') reconfigure();
     if (button.id === 'summon' || button.id === 'hide') {
       leaveReplay();
       wake();

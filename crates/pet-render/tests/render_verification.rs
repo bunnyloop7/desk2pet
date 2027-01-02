@@ -62,6 +62,7 @@ fn step(action: ActionKind, phase: f32) -> StepOutput {
         interest: 0.0,
         cursor_poll_hz: 0,
         decision: None,
+        sound_cue: None,
         requests: Vec::new(),
         next_wake_ms: None,
     }

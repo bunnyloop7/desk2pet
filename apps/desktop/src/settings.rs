@@ -63,6 +63,7 @@ impl SettingsForm {
     pub(crate) fn new(
         settings: &AppSettings,
         friends: &[pet_render::PetLook],
+        launch_at_login: crate::launch_login::LaunchAtLoginState,
         tray: Vec<MenuItem>,
         shortcuts: (Option<&str>, Option<&str>),
         showing_guide: bool,
@@ -130,6 +131,43 @@ impl SettingsForm {
             Message::UncappedHighRefresh,
             settings.uncapped_high_refresh,
             MenuAction::SetHighRefresh,
+        ));
+        let login_choices = match launch_at_login {
+            crate::launch_login::LaunchAtLoginState::DisabledBySystem => vec![
+                MenuItem::choice(
+                    label(Message::Off),
+                    MenuAction::SetLaunchAtLogin(false),
+                    false,
+                ),
+                MenuItem::choice(
+                    label(Message::On),
+                    MenuAction::SetLaunchAtLogin(true),
+                    false,
+                ),
+            ],
+            _ => vec![
+                MenuItem::choice(
+                    label(Message::Off),
+                    MenuAction::SetLaunchAtLogin(false),
+                    !launch_at_login.is_enabled(),
+                ),
+                MenuItem::choice(
+                    label(Message::On),
+                    MenuAction::SetLaunchAtLogin(true),
+                    launch_at_login.is_enabled(),
+                ),
+            ],
+        };
+        let login_fallback = match launch_at_login {
+            crate::launch_login::LaunchAtLoginState::DisabledBySystem => {
+                label(Message::LaunchAtLoginDisabledBySystem)
+            }
+            _ => "",
+        };
+        rows.push(Row::new(
+            label(Message::LaunchAtLogin),
+            login_choices,
+            login_fallback,
         ));
         let count = friends.len() + 1;
         let primary = pet_render::PetLook::resolve(settings.pet.species, settings.look);

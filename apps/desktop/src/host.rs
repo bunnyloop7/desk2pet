@@ -55,6 +55,7 @@ pub enum NoticeKind {
     HideShortcutConflict,
     CrashLoopStopped,
     SaveFailed,
+    LaunchAtLoginUnavailable,
 }
 
 impl NoticeKind {
@@ -64,6 +65,7 @@ impl NoticeKind {
             Self::HideShortcutConflict => Message::HideShortcutConflict,
             Self::CrashLoopStopped => Message::CrashLoopStopped,
             Self::SaveFailed => Message::SaveFailed,
+            Self::LaunchAtLoginUnavailable => Message::LaunchAtLoginUnavailable,
         }
     }
 }
@@ -106,6 +108,7 @@ struct FullscreenPoll {
 fn engine_config(pet: &PetConfig, environment: PlatformEnvironment) -> PetConfig {
     PetConfig {
         on_battery: pet.on_battery || environment.on_battery,
+        power_saver: pet.power_saver || environment.power_saver,
         reduced_motion: pet.reduced_motion || environment.reduced_motion,
         ..pet.clone()
     }
@@ -321,7 +324,9 @@ impl<B: PlatformBackend> DesktopHost<B> {
             let shortcut = match notice.kind {
                 NoticeKind::SummonShortcutConflict => self.settings.summon_shortcut.as_deref(),
                 NoticeKind::HideShortcutConflict => self.settings.hide_shortcut.as_deref(),
-                NoticeKind::CrashLoopStopped | NoticeKind::SaveFailed => None,
+                NoticeKind::CrashLoopStopped
+                | NoticeKind::SaveFailed
+                | NoticeKind::LaunchAtLoginUnavailable => None,
             };
             notice.text = notice_text(locale, notice.kind, shortcut.unwrap_or_default());
         }
@@ -624,6 +629,9 @@ impl<B: PlatformBackend> DesktopHost<B> {
                 .apply_slot(index, index == group.focus, step, frame);
         }
         let output = &group.pets[group.focus];
+        if let Some(cue) = output.sound_cue {
+            self.backend.play_sound(cue);
+        }
         self.backend.show_hint(hint);
         self.menus_dirty |= self.settings_dirty;
         if std::mem::take(&mut self.settings_dirty) && self.backend.settings_active() {
@@ -632,10 +640,12 @@ impl<B: PlatformBackend> DesktopHost<B> {
                 .last()
                 .map(|n| n.text.clone())
                 .unwrap_or_default();
+            let login_state = self.backend.query_launch_at_login();
             self.backend
                 .sync_settings(crate::settings::SettingsForm::new(
                     &self.settings,
                     &self.friends,
+                    login_state,
                     self.tray_menu(clock),
                     self.shortcuts(),
                     self.onboarding_pending(),
@@ -814,6 +824,20 @@ impl<B: PlatformBackend> DesktopHost<B> {
                 self.settings.pet.modifier_override_enabled = enabled
             }
             MenuAction::SetReducedMotion(enabled) => self.settings.pet.reduced_motion = enabled,
+            MenuAction::SetLaunchAtLogin(enabled) => {
+                match self.backend.set_launch_at_login(enabled) {
+                    Ok(actual) => {
+                        self.settings.launch_at_login = actual;
+                        self.notices
+                            .retain(|n| n.kind != NoticeKind::LaunchAtLoginUnavailable);
+                    }
+                    Err(_) => {
+                        self.settings.launch_at_login =
+                            self.backend.query_launch_at_login().is_enabled();
+                        self.notify(NoticeKind::LaunchAtLoginUnavailable, "");
+                    }
+                }
+            }
             MenuAction::ExcludeApp(app) => {
                 let excluded = &mut self.settings.pet.excluded_apps;
                 if !excluded

@@ -5,7 +5,7 @@ use crate::store::{MAX_SLIDER_SIZE, MIN_SLIDER_SIZE};
 const WIDTH: f64 = 460.0;
 const FIRST_PET: isize = 500;
 const GALLERY: f64 = 104.0;
-const HEIGHT: f64 = 630.0 + GALLERY;
+const HEIGHT: f64 = 666.0 + GALLERY;
 
 fn rect(x: f64, top: f64, width: f64, height: f64) -> CgRect {
     CgRect {

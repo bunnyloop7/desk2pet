@@ -497,6 +497,7 @@ fn battery_and_reduced_motion_reach_the_engine_without_being_saved() {
     for (on_battery, reduced_motion) in [(false, true), (true, true), (false, false)] {
         rig.host.backend_mut().environment = PlatformEnvironment {
             on_battery,
+            power_saver: false,
             reduced_motion,
         };
         rig.tick(16);
@@ -506,6 +507,7 @@ fn battery_and_reduced_motion_reach_the_engine_without_being_saved() {
 
     rig.host.backend_mut().environment = PlatformEnvironment {
         on_battery: true,
+        power_saver: false,
         reduced_motion: true,
     };
     rig.menu(MenuAction::SetLiveliness(Liveliness::Quiet));
@@ -694,6 +696,7 @@ fn reaches_the_host(platform: PlatformConvention, action: MenuAction) {
         MenuAction::AllowApp(app) => assert!(!stored.pet.excluded_apps.contains(&app)),
         MenuAction::SetModifier(value) => assert_eq!(stored.pet.modifier_override_enabled, value),
         MenuAction::SetReducedMotion(value) => assert_eq!(stored.pet.reduced_motion, value),
+        MenuAction::SetLaunchAtLogin(value) => assert_eq!(stored.launch_at_login, value),
         MenuAction::ExcludeApp(app) => assert_eq!(stored.pet.excluded_apps, vec![app]),
         MenuAction::Locale(locale) => assert_eq!(stored.locale, locale),
         MenuAction::OpenSettings => assert_eq!(rig.host.backend().settings_opened, 1),
@@ -1630,5 +1633,72 @@ fn companion_menu_supports_duplicates_eight_pets_individual_removal_and_persiste
         assert_eq!(restored.host.settings().friends[1], PetLook::Panda);
         assert!(restored.host.settings().pet.direct_grab);
         assert!(restored.host.settings().uncapped_high_refresh);
+    }
+}
+
+#[test]
+fn procedural_sound_cues_respect_toggle_hidden_and_group_dedup() {
+    use pet_core::SoundCue;
+    use pet_render::PetLook;
+    for platform in [MAC, WINDOWS] {
+        let dir = TempDir::new("sound-cues");
+        let mut rig = Rig::start(&dir, mock(platform));
+        rig.tick(16);
+        rig.menu(MenuAction::SummonPet);
+        assert!(
+            rig.host.backend().played_sounds.is_empty(),
+            "sound is off by default"
+        );
+        rig.menu(MenuAction::ToggleSound);
+        rig.menu(MenuAction::AddFriend(PetLook::Corgi));
+        rig.host.backend_mut().played_sounds.clear();
+        rig.menu(MenuAction::SummonPet);
+        assert_eq!(rig.host.backend().played_sounds, vec![SoundCue::Summon]);
+        rig.host.backend_mut().played_sounds.clear();
+        rig.menu(MenuAction::TimedHide(HidePreset::UntilSummoned));
+        rig.tick(500);
+        assert!(
+            rig.host.backend().played_sounds.is_empty(),
+            "hidden pet must stay silent"
+        );
+    }
+}
+
+#[test]
+fn power_saver_and_launch_at_login_sync_real_os_state() {
+    use pet_desktop::launch_login::LaunchAtLoginState;
+    for platform in [MAC, WINDOWS] {
+        let dir = TempDir::new("power-and-login");
+        let mut rig = Rig::start(&dir, mock(platform));
+        rig.tick(16);
+        let normal_ratio = rig.host.engine_config().autonomous_budget_ratio();
+        rig.host.backend_mut().environment.power_saver = true;
+        rig.tick(16);
+        assert!(rig.host.engine_config().power_saver);
+        assert!(rig.host.engine_config().is_power_saving());
+        assert!(
+            (rig.host.engine_config().autonomous_budget_ratio() - normal_ratio * 0.5).abs() < 1e-6
+        );
+
+        rig.menu(MenuAction::OpenSettings);
+        rig.menu(MenuAction::SetLaunchAtLogin(true));
+        assert!(rig.host.settings().launch_at_login);
+        assert_eq!(
+            rig.host.backend().launch_at_login,
+            LaunchAtLoginState::Enabled
+        );
+        assert!(!rig
+            .host
+            .notices()
+            .iter()
+            .any(|n| n.kind == NoticeKind::LaunchAtLoginUnavailable));
+
+        rig.host.backend_mut().launch_at_login_error = Some("dev binary".to_string());
+        rig.menu(MenuAction::SetLaunchAtLogin(false));
+        assert!(rig
+            .host
+            .notices()
+            .iter()
+            .any(|n| n.kind == NoticeKind::LaunchAtLoginUnavailable));
     }
 }

@@ -43,7 +43,7 @@ impl Liveliness {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PetSpecies {
     #[default]
@@ -122,6 +122,7 @@ pub struct PetConfig {
     pub sound_enabled: bool,
     pub reduced_motion: bool,
     pub on_battery: bool,
+    pub power_saver: bool,
     pub modifier_override_enabled: bool,
     pub direct_grab: bool,
     pub excluded_apps: Vec<String>,
@@ -139,6 +140,7 @@ impl Default for PetConfig {
             sound_enabled: false,
             reduced_motion: false,
             on_battery: false,
+            power_saver: false,
             modifier_override_enabled: true,
             direct_grab: false,
             excluded_apps: Vec::new(),
@@ -156,8 +158,12 @@ impl PetConfig {
         }
     }
 
+    pub fn is_power_saving(&self) -> bool {
+        self.on_battery || self.power_saver
+    }
+
     pub fn autonomous_budget_ratio(&self) -> f64 {
-        let power = if self.on_battery { 0.5 } else { 1.0 };
+        let power = if self.is_power_saving() { 0.5 } else { 1.0 };
         let share = f64::from(self.effective_liveliness().budget_share());
         AUTONOMOUS_SHARE * share * power
     }

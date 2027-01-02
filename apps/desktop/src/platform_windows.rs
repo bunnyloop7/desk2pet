@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
@@ -23,6 +24,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     DEVMODEW, DIB_RGB_COLORS, DISPLAY_DEVICEW, ENUM_CURRENT_SETTINGS, HBITMAP, HDC, HGDIOBJ,
     HMONITOR, MONITORINFO, MONITORINFOEXW,
 };
+use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows_sys::Win32::System::SystemInformation::GetTickCount;
@@ -61,10 +63,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SM_SWAPBUTTON, SPI_GETCLIENTAREAANIMATION, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE,
     SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, ULW_ALPHA,
     WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
-    WM_CAPTURECHANGED, WM_CLOSE, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NULL, WM_POWERBROADCAST, WM_QUIT,
-    WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    WM_CAPTURECHANGED, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_HOTKEY,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NULL, WM_POWERBROADCAST,
+    WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 use crate::backend::{
@@ -298,7 +300,7 @@ unsafe extern "system" fn window_proc(
             HIDE_ID => push(PlatformEvent::Hotkey(HotkeyId::Hide)),
             _ => {}
         },
-        WM_DISPLAYCHANGE | WM_SETTINGCHANGE => signal(|signals| {
+        WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DPICHANGED => signal(|signals| {
             signals.screens_changed = true;
             signals.environment_changed = true;
         }),
@@ -1149,6 +1151,7 @@ pub struct WindowsBackend {
     affinity: u32,
     preferences: preferences::Preferences,
     settings_requests: u64,
+    sound_cache: HashMap<pet_core::SoundCue, Vec<u8>>,
 }
 
 impl WindowsBackend {
@@ -1205,6 +1208,7 @@ impl WindowsBackend {
             affinity: WDA_NONE,
             preferences: preferences::Preferences::default(),
             settings_requests: 0,
+            sound_cache: HashMap::new(),
         })
     }
 
@@ -1298,6 +1302,9 @@ impl WindowsBackend {
 
 impl Drop for WindowsBackend {
     fn drop(&mut self) {
+        unsafe {
+            PlaySoundW(null(), null_mut(), 0);
+        }
         self.watched = None;
         self.unregister_hotkeys();
         MENUS
@@ -1636,8 +1643,10 @@ impl PlatformBackend for WindowsBackend {
                 (&mut animations as *mut i32).cast(),
                 0,
             ) != 0;
+            let has_power = GetSystemPowerStatus(&mut power) != 0;
             PlatformEnvironment {
-                on_battery: GetSystemPowerStatus(&mut power) != 0 && power.ACLineStatus == 0,
+                on_battery: has_power && power.ACLineStatus == 0,
+                power_saver: has_power && power.SystemStatusFlag != 0,
                 reduced_motion: read && animations == 0,
             }
         };
@@ -1695,6 +1704,28 @@ impl PlatformBackend for WindowsBackend {
             })
             .destroy();
         self.tray.add();
+    }
+
+    fn play_sound(&mut self, cue: pet_core::SoundCue) {
+        let wav = self
+            .sound_cache
+            .entry(cue)
+            .or_insert_with(|| pet_render::synthesize_wav(cue));
+        unsafe {
+            PlaySoundW(
+                wav.as_ptr().cast(),
+                null_mut(),
+                SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
+            );
+        }
+    }
+
+    fn query_launch_at_login(&self) -> crate::launch_login::LaunchAtLoginState {
+        crate::launch_login::query_system_state()
+    }
+
+    fn set_launch_at_login(&mut self, enabled: bool) -> Result<bool, String> {
+        crate::launch_login::set_system_state(enabled)
     }
 }
 

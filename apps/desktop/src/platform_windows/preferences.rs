@@ -20,7 +20,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 const GALLERY: i32 = 104;
-const BASE_HEIGHT: i32 = 626;
+const BASE_HEIGHT: i32 = 660;
 const SIZE_SLIDER: usize = 15;
 const SIZE_READOUT: usize = 16;
 const TBM_GETPOS: u32 = WM_USER;

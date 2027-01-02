@@ -4,6 +4,17 @@ use crate::engine::Rng64;
 
 pub const BLEND_MS: u32 = 150;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SoundCue {
+    Stroke(crate::PetSpecies),
+    PawTap(crate::PetSpecies),
+    Grab(crate::PetSpecies),
+    Land,
+    Summon,
+    FocusDone,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ActionKind {
     Walk,

@@ -124,6 +124,11 @@ messages! {
     LanguageKorean => ("한국어", "한국어"),
     LanguageEnglish => ("English", "English"),
     LaunchAtLogin => ("로그인할 때 시작", "Start at login"),
+    LaunchAtLoginDisabledBySystem => ("시스템 설정에서 꺼짐", "Disabled in system settings"),
+    LaunchAtLoginUnavailable => (
+        "설치된 앱에서만 로그인할 때 시작을 켤 수 있어요.",
+        "Start at login can only be enabled from an installed app."
+    ),
     SummonShortcut => ("부르기 단축키", "Call shortcut"),
     HideShortcut => ("숨기기 단축키", "Hide shortcut"),
     UncappedHighRefresh => ("최고로 부드럽게", "Maximum smoothness"),

@@ -25,12 +25,15 @@ fn row_gap(size: f32, room: f32, count: usize, sleeping: bool) -> f32 {
     (size * if sleeping { 0.60 } else { 0.90 }).min(room / (count - 1) as f32)
 }
 
+const SOUND_COOLDOWN_MS: u64 = 280;
+
 pub struct PetGroup {
     pets: Vec<PetEngine>,
     seeds: Rng64,
     pending: Vec<ShellRequest>,
     together: Option<Together>,
     menu_pet: Option<usize>,
+    last_sound_ms: Option<u64>,
 }
 
 pub struct GroupFrame {
@@ -46,6 +49,7 @@ impl PetGroup {
             pending: vec![],
             together: None,
             menu_pet: None,
+            last_sound_ms: None,
         }
     }
 
@@ -362,9 +366,33 @@ impl PetGroup {
         }
         let poll = pets.iter().map(|f| f.cursor_poll_hz).max().unwrap();
         let wake = pets.iter().filter_map(|f| f.next_wake_ms).min();
+        let mut chosen_sound = pets[focus].sound_cue.take();
+        for frame in &mut pets {
+            let cue = frame.sound_cue.take();
+            if chosen_sound.is_none() {
+                chosen_sound = cue;
+            }
+        }
+        if chosen_sound.is_none()
+            && input.summon
+            && pets[focus].visible
+            && self.config().sound_enabled
+        {
+            chosen_sound = Some(SoundCue::Summon);
+        }
+        let sound_cue = chosen_sound.filter(|_| {
+            let ready = self
+                .last_sound_ms
+                .is_none_or(|last| input.now_ms.saturating_sub(last) >= SOUND_COOLDOWN_MS);
+            if ready {
+                self.last_sound_ms = Some(input.now_ms);
+            }
+            ready
+        });
         pets[focus].requests = requests;
         pets[focus].cursor_poll_hz = poll;
         pets[focus].next_wake_ms = wake;
+        pets[focus].sound_cue = sound_cue;
         GroupFrame { pets, focus }
     }
 }

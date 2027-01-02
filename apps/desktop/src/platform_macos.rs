@@ -196,6 +196,11 @@ extern "C" {
     fn IOPSGetProvidingPowerSourceType(snapshot: CfRef) -> CfRef;
 }
 
+#[link(name = "Foundation", kind = "framework")]
+extern "C" {
+    static NSProcessInfoPowerStateDidChangeNotification: Id;
+}
+
 #[link(name = "AppKit", kind = "framework")]
 extern "C" {
     static NSApplicationDidChangeScreenParametersNotification: Id;
@@ -665,11 +670,16 @@ unsafe fn observe() -> Id {
     msg!(application(), c"setDelegate:", observer => Id; ());
     let local: Id = msg!(class(c"NSNotificationCenter"), c"defaultCenter"; Id);
     let shared: Id = msg!(workspace(), c"notificationCenter"; Id);
-    let subscriptions: [(Id, &CStr, Id); 5] = [
+    let subscriptions: [(Id, &CStr, Id); 6] = [
         (
             local,
             c"screensChanged:",
             NSApplicationDidChangeScreenParametersNotification,
+        ),
+        (
+            local,
+            c"accessibilityChanged:",
+            NSProcessInfoPowerStateDidChangeNotification,
         ),
         (shared, c"systemWoke:", NSWorkspaceDidWakeNotification),
         (
@@ -1317,6 +1327,8 @@ pub struct MacBackend {
     hint: Option<(Panel, Id, &'static str)>,
     preferences: preferences::Preferences,
     settings_requests: u64,
+    sound_cache: HashMap<pet_core::SoundCue, Vec<u8>>,
+    active_sound: Option<Id>,
 }
 
 impl MacBackend {
@@ -1368,6 +1380,8 @@ impl MacBackend {
                 hint: None,
                 preferences: preferences::Preferences::default(),
                 settings_requests: 0,
+                sound_cache: HashMap::new(),
+                active_sound: None,
             })
         }
     }
@@ -1472,6 +1486,10 @@ impl Drop for MacBackend {
         self.unregister_hotkeys();
         let menus = MENUS.with(|menus| std::mem::take(&mut *menus.borrow_mut()));
         unsafe {
+            if let Some(sound) = self.active_sound.take() {
+                msg!(sound, c"stop"; bool);
+                msg!(sound, c"release"; ());
+            }
             if let Some(item) = self.status.take() {
                 let bar: Id = msg!(class(c"NSStatusBar"), c"systemStatusBar"; Id);
                 msg!(bar, c"removeStatusItem:", item => Id; ());
@@ -1741,8 +1759,12 @@ impl PlatformBackend for MacBackend {
             let on_battery = Owned::new(IOPSCopyPowerSourcesInfo()).is_some_and(|snapshot| {
                 text(IOPSGetProvidingPowerSourceType(snapshot.0)) == "Battery Power"
             });
+            let process_info: Id = msg!(class(c"NSProcessInfo"), c"processInfo"; Id);
+            let power_saver =
+                !process_info.is_null() && msg!(process_info, c"isLowPowerModeEnabled"; bool);
             PlatformEnvironment {
                 on_battery,
+                power_saver,
                 reduced_motion: msg!(
                     workspace(),
                     c"accessibilityDisplayShouldReduceMotion";
@@ -1779,6 +1801,43 @@ impl PlatformBackend for MacBackend {
             msg!(item, c"setMenu:", tray => Id; ());
             msg!(tray, c"release"; ());
         }
+    }
+
+    fn play_sound(&mut self, cue: pet_core::SoundCue) {
+        let _pool = Pool::new();
+        let wav = self
+            .sound_cache
+            .entry(cue)
+            .or_insert_with(|| pet_render::synthesize_wav(cue));
+        unsafe {
+            if let Some(previous) = self.active_sound.take() {
+                msg!(previous, c"stop"; bool);
+                msg!(previous, c"release"; ());
+            }
+            let data = CFDataCreate(null(), wav.as_ptr(), wav.len() as isize);
+            if data.is_null() {
+                return;
+            }
+            let sound: Id = msg!(
+                msg!(class(c"NSSound"), c"alloc"; Id),
+                c"initWithData:",
+                data => CfRef;
+                Id
+            );
+            CFRelease(data);
+            if !sound.is_null() {
+                msg!(sound, c"play"; bool);
+                self.active_sound = Some(sound);
+            }
+        }
+    }
+
+    fn query_launch_at_login(&self) -> crate::launch_login::LaunchAtLoginState {
+        crate::launch_login::query_system_state()
+    }
+
+    fn set_launch_at_login(&mut self, enabled: bool) -> Result<bool, String> {
+        crate::launch_login::set_system_state(enabled)
     }
 }
 

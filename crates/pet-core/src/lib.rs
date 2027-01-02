@@ -14,7 +14,7 @@ pub mod windows;
 
 pub use action::{
     ActionKind, BlendState, Facing, InterruptPriority, MicroMotionScheduler, MicroWindow,
-    MovementMode, OverlayMicroMotion, BLEND_MS,
+    MovementMode, OverlayMicroMotion, SoundCue, BLEND_MS,
 };
 pub use config::{ActivityRange, BodyProfile, Liveliness, PetConfig, PetSpecies};
 pub use engine::{
