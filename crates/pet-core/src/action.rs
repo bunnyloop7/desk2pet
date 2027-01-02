@@ -165,6 +165,8 @@ pub struct OverlayMicroMotion {
     #[serde(skip)]
     pub support_lag: crate::Point,
     #[serde(skip)]
+    pub secondary: crate::SecondaryPose,
+    #[serde(skip)]
     pub variation: crate::MotionVariant,
     #[serde(skip)]
     pub from_variation: crate::MotionVariant,

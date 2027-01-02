@@ -41,6 +41,7 @@ pub struct GuardFrame {
     pub over_pet: bool,
     pub modifier_down: bool,
     pub modifier_override_enabled: bool,
+    pub direct_grab: bool,
     pub touching_pet: bool,
     pub hidden: bool,
     pub topology_changed: bool,
@@ -177,7 +178,8 @@ impl InteractionGuard {
             .hover_since_ms
             .is_some_and(|since| frame.now_ms.saturating_sub(since) >= HOVER_DWELL_MS);
         let overridden = frame.modifier_down && frame.modifier_override_enabled;
-        let hovering = reachable && (overridden || (dwelled && !working));
+        let direct = frame.direct_grab && !self.is_typing(frame.now_ms);
+        let hovering = reachable && (overridden || direct || (dwelled && !working));
         let holding = frame.touching_pet && !frame.hidden && !frame.topology_changed;
         let enabled = hovering || holding;
         GuardDecision {

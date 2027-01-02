@@ -451,3 +451,41 @@ fn taps_do_not_pair_across_distance_time_or_interrupted_input() {
         assert_ne!(sim.out.action, ActionKind::PawTap, "case {gap}");
     }
 }
+
+#[test]
+fn direct_grab_arms_immediately_except_while_typing() {
+    let mut sim = Sim::new(
+        40,
+        PetConfig {
+            direct_grab: true,
+            ..PetConfig::default()
+        },
+    );
+    sim.engine.play(ActionKind::Sit);
+    sim.tick(16);
+    sim.input.cursor = sim.center();
+    sim.tick(16);
+    assert!(sim.out.input_window_enabled);
+    assert_eq!(sim.out.cursor_shape, CursorShape::Hand);
+
+    sim.input.events.push(InputEvent::KeyActivity);
+    sim.tick(16);
+    assert!(!sim.out.input_window_enabled);
+}
+
+#[test]
+fn secondary_dynamics_bounces_on_landing_and_settles_to_zero() {
+    let mut sim = Sim::new(41, PetConfig::default());
+    assert!(sim.engine.play(ActionKind::Land));
+    let mut peak_squash = 0.0_f32;
+    for _ in 0..20 {
+        sim.tick(16);
+        peak_squash = peak_squash.max(sim.out.overlay.secondary.squash.abs());
+    }
+    assert!(peak_squash > 0.04, "expected landing squash: {peak_squash}");
+    sim.engine.play(ActionKind::Sit);
+    sim.run(2_500);
+    assert_eq!(sim.out.overlay.secondary.squash, 0.0);
+    assert_eq!(sim.out.overlay.secondary.ear_bounce, 0.0);
+    assert_eq!(sim.out.overlay.secondary.tail_follow, 0.0);
+}

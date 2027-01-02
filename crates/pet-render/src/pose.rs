@@ -52,9 +52,10 @@ rig! {
         back_far_hx, back_far_hy, back_far_px, back_far_py,
         front_alpha, travel, tail_x, tail_y, puff, curl,
         eye_open, happy, wide, dizzy, gape, fore_pad, hind_pad, hind_alpha,
-        hand_alpha, hand_x, hand_y,
+        hand_alpha, hand_x, hand_y, hand_pinch, hand_underarms, hand_cradle, hand_tilt,
+        blush_boost,
         shadow_alpha, shadow_x, shadow_w,
-        swing, pivot_x, pivot_y
+        swing, lower_swing, head_counter, pivot_x, pivot_y
     }
     angular {
         torso_rot, head_rot, ear_left, ear_right, tail_0, tail_1, tail_2
@@ -176,6 +177,8 @@ fn sitting() -> Rig {
 fn scruff() -> Rig {
     let mut r = standing();
     r.airborne(0.5, 0.22);
+    r.hands(0.50, 0.26);
+    r.hand_pinch = 1.0;
     r.torso(0.48, 0.57, 0.12, 0.92, 1.12);
     r.head(0.55, 0.383, 0.18);
     r.front_near(0.57, 0.51, 0.66, 0.69);
@@ -383,6 +386,8 @@ impl Posing<'_> {
             }
             GrabStart => {
                 r.airborne(0.5, 0.35);
+                r.hands(0.50, 0.58);
+                r.hand_alpha = 0.68;
                 r.torso(0.49, 0.62, 0.1, 1.05, 1.0);
                 r.head(0.54, 0.419, 0.0);
                 r.front_near(0.58, 0.58, 0.64, 0.67);
@@ -414,6 +419,7 @@ impl Posing<'_> {
             HoldBottom => {
                 r.airborne(0.5, 0.82);
                 r.hands(0.50, 0.806);
+                r.hand_cradle = 1.0;
                 r.torso(0.47, 0.654, 0.12, 1.10, 1.04);
                 r.head(0.52, 0.412, -0.08);
                 r.front_near(0.58, 0.57, 0.73, 0.66);
@@ -471,11 +477,33 @@ impl Posing<'_> {
             _ => 0.0,
         };
         if let Some(hold) = self.step.hold.filter(|_| action.is_held()) {
-            r.swing = finite(hold.swing_angle).clamp(-1.2, 1.2) * facing_sign(self.step.facing);
-            let lag = finite(hold.limb_lag).clamp(-1.0, 1.0) * 0.04;
             let ahead = facing_sign(self.step.facing);
+            let swing = finite(hold.swing_angle).clamp(-1.2, 1.2) * ahead;
+            let lower = if hold.lower_swing == 0.0 {
+                swing
+            } else {
+                finite(hold.lower_swing).clamp(-1.35, 1.35) * ahead
+            };
+            let head_counter = finite(hold.head_tilt).clamp(-0.55, 0.55) * ahead;
+            let bob = finite(hold.vertical_bob).clamp(-0.25, 0.25) * 0.036;
+            let approach = finite(hold.approach_ledge).clamp(0.0, 1.0);
+            r.swing = swing;
+            r.lower_swing = lower;
+            r.head_counter = head_counter;
+            r.hand_tilt = finite(hold.hand_tilt).clamp(-0.38, 0.38) * ahead;
+            let lag = finite(hold.limb_lag).clamp(-1.0, 1.0) * 0.044;
+            r.torso_y += bob;
+            r.head_y += bob * 0.65;
             r.back_near_px += lag * ahead;
-            r.back_far_px += lag * ahead;
+            r.back_far_px += lag * ahead * 0.82;
+            r.back_near_py = (r.back_near_py + bob * 1.1 + 0.042 * approach).min(0.916);
+            r.back_far_py = (r.back_far_py + bob * 1.0 + 0.036 * approach).min(0.916);
+            r.front_near_py = (r.front_near_py + bob * 0.6 + 0.032 * approach).min(0.90);
+            r.front_far_py = (r.front_far_py + bob * 0.6 + 0.026 * approach).min(0.90);
+            r.ear_left += lower * 0.14;
+            r.ear_right -= lower * 0.11;
+            r.tail_1 += (lower - swing) * 0.35;
+            r.tail_2 += (lower - swing) * 0.65;
         }
         self.anatomy(&mut r, action, phase, variation);
         if action == Jump && takeoff > 0.0 && progress < takeoff + 0.14 {
@@ -514,7 +542,8 @@ impl Posing<'_> {
         let half = self.look.body.torso_ry * stretch;
         let bottom = 0.31 + 2.0 * half;
         r.airborne(0.5, 0.42);
-        r.hands(0.50, 0.536);
+        r.hands(0.50, 0.525);
+        r.hand_underarms = 1.0;
         r.torso(0.5, 0.31 + half, 0.0, stretch.sqrt().recip(), stretch);
         r.head(0.5, 0.364, 0.0);
         r.head_scale = 0.894;
@@ -564,6 +593,7 @@ struct Painter<'a> {
     eyes: Point,
     pitch: f32,
     tail_projection: f32,
+    emote: pet_core::Emote,
     size: f32,
     parts: Vec<PartTransform>,
 }
@@ -689,24 +719,142 @@ impl Painter<'_> {
     fn hands(&mut self, rig: &Rig) {
         let c = self.colors;
         let skin = Color::rgb(0xffdbc7);
+        let warm = skin.mix(Color::rgb(0xf4b29c), 0.24);
         let shadow = skin.mix(c.paw_pad, 0.31);
         let at = (rig.hand_x, rig.hand_y);
-        let back = vec![self.curve(
-            (-0.199, 0.034),
-            &[
-                [-0.273, 0.002, -0.243, -0.055],
-                [-0.209, -0.088, -0.149, -0.045],
-                [0.071, -0.113, 0.19, -0.045],
-                [0.33, 0.042, 0.174, 0.096],
-                [0.062, 0.149, -0.067, 0.095],
-                [-0.17, 0.064, -0.199, 0.034],
-            ],
-            self.style(shadow),
-        )];
+        let tilt = rig.hand_tilt * 0.68;
+        let crease = self.line(c.outline.mix(skin, 0.28), 0.0085);
+        let (back, front) = if rig.hand_pinch >= 0.5 {
+            let back = vec![self.curve(
+                (-0.11, -0.045),
+                &[
+                    [-0.08, -0.105, 0.03, -0.102],
+                    [0.12, -0.095, 0.145, -0.02],
+                    [0.13, 0.055, 0.045, 0.062],
+                    [-0.07, 0.062, -0.11, -0.045],
+                ],
+                self.style(shadow),
+            )];
+            let front = vec![
+                self.curve(
+                    (-0.085, -0.028),
+                    &[
+                        [-0.05, -0.082, 0.035, -0.074],
+                        [0.095, -0.065, 0.118, -0.008],
+                        [0.105, 0.042, 0.042, 0.048],
+                        [-0.015, 0.054, -0.052, 0.028],
+                        [-0.095, 0.008, -0.085, -0.028],
+                    ],
+                    self.style(skin),
+                ),
+                self.arc_line((-0.022, -0.045), &[[-0.014, -0.006, 0.008, 0.025]], crease),
+                self.arc_line((0.038, -0.042), &[[0.044, -0.004, 0.055, 0.024]], crease),
+            ];
+            (back, front)
+        } else if rig.hand_underarms >= 0.5 {
+            let back = vec![self.curve(
+                (-0.225, -0.028),
+                &[
+                    [-0.25, -0.085, -0.145, -0.082],
+                    [0.0, -0.096, 0.145, -0.082],
+                    [0.25, -0.085, 0.225, -0.028],
+                    [0.24, 0.055, 0.14, 0.072],
+                    [0.0, 0.09, -0.14, 0.072],
+                    [-0.24, 0.055, -0.225, -0.028],
+                ],
+                self.style(shadow),
+            )];
+            let mut front = Vec::with_capacity(6);
+            for side in [-1.0_f32, 1.0] {
+                front.push(self.curve(
+                    (side * 0.195, -0.035),
+                    &[
+                        [side * 0.125, -0.068, side * 0.088, -0.015],
+                        [side * 0.076, 0.035, side * 0.118, 0.066],
+                        [side * 0.175, 0.084, side * 0.22, 0.038],
+                        [side * 0.238, 0.002, side * 0.195, -0.035],
+                    ],
+                    self.style(skin),
+                ));
+                front.push(self.arc_line(
+                    (side * 0.145, -0.012),
+                    &[[side * 0.128, 0.018, side * 0.136, 0.044]],
+                    crease,
+                ));
+            }
+            (back, front)
+        } else if rig.hand_cradle >= 0.5 {
+            let back = vec![self.curve(
+                (-0.215, 0.012),
+                &[
+                    [-0.275, -0.032, -0.225, -0.078],
+                    [-0.12, -0.102, 0.12, -0.098],
+                    [0.245, -0.065, 0.235, 0.018],
+                    [0.215, 0.095, 0.06, 0.124],
+                    [-0.085, 0.132, -0.195, 0.072],
+                    [-0.23, 0.045, -0.215, 0.012],
+                ],
+                self.style(shadow),
+            )];
+            let front = vec![
+                self.curve(
+                    (-0.175, 0.034),
+                    &[
+                        [-0.168, -0.012, -0.108, 0.018],
+                        [-0.086, -0.018, -0.035, 0.012],
+                        [-0.008, -0.025, 0.048, 0.018],
+                        [0.082, 0.022, 0.135, -0.026],
+                        [0.195, -0.022, 0.192, 0.038],
+                        [0.186, 0.098, 0.088, 0.126],
+                        [-0.018, 0.146, -0.132, 0.104],
+                        [-0.182, 0.082, -0.175, 0.034],
+                    ],
+                    self.style(skin),
+                ),
+                self.ellipse(0.0, 0.088, 0.11, 0.026, Self::flat(warm.fade(0.45))),
+                self.arc_line((-0.108, 0.020), &[[-0.096, 0.048, -0.074, 0.062]], crease),
+                self.arc_line((-0.035, 0.014), &[[-0.026, 0.042, -0.004, 0.056]], crease),
+                self.arc_line((0.052, 0.020), &[[0.042, 0.046, 0.032, 0.066]], crease),
+            ];
+            (back, front)
+        } else {
+            let back = vec![self.curve(
+                (-0.199, 0.034),
+                &[
+                    [-0.273, 0.002, -0.243, -0.055],
+                    [-0.209, -0.088, -0.149, -0.045],
+                    [0.071, -0.113, 0.19, -0.045],
+                    [0.33, 0.042, 0.174, 0.096],
+                    [0.062, 0.149, -0.067, 0.095],
+                    [-0.17, 0.064, -0.199, 0.034],
+                ],
+                self.style(shadow),
+            )];
+            let front = vec![
+                self.curve(
+                    (-0.155, 0.047),
+                    &[
+                        [-0.153, 0.005, -0.107, 0.028],
+                        [-0.092, -0.012, -0.044, 0.016],
+                        [-0.023, -0.035, 0.038, 0.021],
+                        [0.053, 0.031, 0.081, 0.04],
+                        [0.159, -0.03, 0.181, 0.018],
+                        [0.215, 0.063, 0.107, 0.116],
+                        [0.029, 0.153, -0.103, 0.104],
+                        [-0.15, 0.087, -0.155, 0.047],
+                    ],
+                    self.style(skin),
+                ),
+                self.arc_line((-0.108, 0.028), &[[-0.096, 0.051, -0.079, 0.061]], crease),
+                self.arc_line((-0.044, 0.017), &[[-0.037, 0.038, -0.013, 0.052]], crease),
+                self.arc_line((0.081, 0.036), &[[0.058, 0.043, 0.044, 0.069]], crease),
+            ];
+            (back, front)
+        };
         self.add(
             PartKind::BackHand,
             at,
-            0.0,
+            tilt,
             (1.0, 1.0),
             rig.hand_alpha,
             back,
@@ -714,30 +862,10 @@ impl Painter<'_> {
         if rig.hand_alpha <= 0.0 {
             return;
         }
-        let crease = self.line(c.outline.mix(skin, 0.25), 0.009);
-        let front = vec![
-            self.curve(
-                (-0.155, 0.047),
-                &[
-                    [-0.153, 0.005, -0.107, 0.028],
-                    [-0.092, -0.012, -0.044, 0.016],
-                    [-0.023, -0.035, 0.038, 0.021],
-                    [0.053, 0.031, 0.081, 0.04],
-                    [0.159, -0.03, 0.181, 0.018],
-                    [0.215, 0.063, 0.107, 0.116],
-                    [0.029, 0.153, -0.103, 0.104],
-                    [-0.15, 0.087, -0.155, 0.047],
-                ],
-                self.style(skin),
-            ),
-            self.arc_line((-0.108, 0.028), &[[-0.096, 0.051, -0.079, 0.061]], crease),
-            self.arc_line((-0.044, 0.017), &[[-0.037, 0.038, -0.013, 0.052]], crease),
-            self.arc_line((0.081, 0.036), &[[0.058, 0.043, 0.044, 0.069]], crease),
-        ];
         self.add(
             PartKind::FrontHand,
             at,
-            0.0,
+            tilt,
             (1.0, 1.0),
             rig.hand_alpha,
             front,
@@ -942,6 +1070,19 @@ pub fn build_frame_with_look(
     rig.head_rot += look.y * 0.114 * rig.yaw;
     rig.ear_left -= 0.11 * look.y;
     rig.ear_right += 0.11 * look.y;
+    let sec = overlay.secondary;
+    if !step.action.is_held() && sec.squash.abs() > 0.001 {
+        let sq = finite(sec.squash).clamp(-0.22, 0.22);
+        rig.torso_sx *= 1.0 - sq * 0.28;
+        rig.torso_sy *= 1.0 + sq * 0.34;
+        rig.torso_y += sq * 0.024;
+        rig.head_y += sq * 0.030;
+    }
+    rig.ear_left += finite(sec.ear_bounce).clamp(-0.85, 0.85) * 0.20;
+    rig.ear_right -= finite(sec.ear_bounce).clamp(-0.85, 0.85) * 0.18;
+    rig.tail_1 += finite(sec.tail_follow).clamp(-0.90, 0.90) * 0.18;
+    rig.tail_2 += finite(sec.tail_follow).clamp(-0.90, 0.90) * 0.34;
+    rig.blush_boost = finite(sec.blush).clamp(0.0, 1.0);
 
     let mut painter = Painter {
         design,
@@ -950,22 +1091,33 @@ pub fn build_frame_with_look(
         eyes: Point::new(tracking.eyes.x * ahead, tracking.eyes.y),
         pitch: look.y,
         tail_projection: tracking.turn.map_or(1.0, |t| t.tail * ahead),
+        emote: sec.emote,
         size,
         parts: Vec::with_capacity(15),
     };
     painter.paint(&rig);
 
     let swing = -rig.swing * SWING_GAIN;
+    let lower_swing = -rig.lower_swing * SWING_GAIN;
+    let head_swing = -rig.swing * (SWING_GAIN * 0.70) + rig.head_counter * 0.15;
     let pivot = (rig.pivot_x * size, rig.pivot_y * size);
     for part in &mut painter.parts {
-        let anchored = matches!(
-            part.kind,
-            PartKind::Shadow | PartKind::BackHand | PartKind::FrontHand
-        );
-        if !anchored && swing != 0.0 {
-            let (dx, dy) = rotate(part.x - pivot.0, part.y - pivot.1, swing);
+        let angle = match part.kind {
+            PartKind::Shadow | PartKind::BackHand | PartKind::FrontHand => 0.0,
+            PartKind::Head | PartKind::EarLeft | PartKind::EarRight | PartKind::FaceOverlay => {
+                head_swing
+            }
+            PartKind::BackLegNear
+            | PartKind::BackLegFar
+            | PartKind::TailBase
+            | PartKind::TailMid
+            | PartKind::TailTip => lower_swing,
+            _ => swing,
+        };
+        if angle != 0.0 {
+            let (dx, dy) = rotate(part.x - pivot.0, part.y - pivot.1, angle);
             (part.x, part.y) = (pivot.0 + dx, pivot.1 + dy);
-            part.rotation_rad += swing;
+            part.rotation_rad += angle;
         }
         if facing == Facing::Left {
             part.x = size - part.x;

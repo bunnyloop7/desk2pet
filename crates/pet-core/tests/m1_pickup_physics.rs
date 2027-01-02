@@ -540,3 +540,42 @@ fn changing_species_drops_the_previous_grip_without_a_throw() {
         assert_eq!(sim.engine.held_zone(), Some(GrabZone::Armpits));
     }
 }
+
+#[test]
+fn multi_segment_hold_stabilizes_head_lags_lower_body_and_reaches_for_ledge() {
+    let mut sim = Sim::new(19, PetConfig::default());
+    sim.input.windows = Some(vec![window(12, 0, Rect::new(350.0, 560.0, 700.0, 300.0))]);
+    sim.tick(16);
+    sim.grab(GrabZone::Armpits);
+    let mut saw_counter_tilt = false;
+    let mut saw_hand_tilt = false;
+    for _ in 0..14 {
+        sim.input.cursor.x += 22.0;
+        sim.input.cursor.y -= 18.0;
+        sim.tick(16);
+        let hold = sim.out.hold.expect("held");
+        if hold.swing_angle.abs() > 0.05 && hold.head_tilt * hold.swing_angle < 0.0 {
+            saw_counter_tilt = true;
+        }
+        if hold.hand_tilt.abs() > 0.02 {
+            saw_hand_tilt = true;
+        }
+    }
+    assert!(saw_counter_tilt, "head should counter-tilt against swing");
+    assert!(saw_hand_tilt, "hand should tilt naturally with motion");
+
+    // Bring paws within 30px above the window top at y = 560.
+    let offset_y = sim.out.position.y - sim.input.cursor.y;
+    let target_cursor_y = 540.0 - offset_y;
+    for _ in 0..25 {
+        sim.input.cursor.x = 620.0;
+        sim.input.cursor.y += (target_cursor_y - sim.input.cursor.y) * 0.25;
+        sim.tick(16);
+    }
+    let hold = sim.out.hold.expect("still held");
+    assert!(
+        hold.approach_ledge > 0.4,
+        "expected paw reach near ledge, got {}",
+        hold.approach_ledge
+    );
+}

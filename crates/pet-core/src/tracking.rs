@@ -1,5 +1,128 @@
 use crate::{Facing, Point};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Emote {
+    #[default]
+    None,
+    Heart(f32),
+    SleepZ(f32),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SecondaryPose {
+    pub squash: f32,
+    pub ear_bounce: f32,
+    pub tail_follow: f32,
+    pub blush: f32,
+    pub emote: Emote,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct DampedAxis {
+    value: f32,
+    velocity: f32,
+}
+
+impl DampedAxis {
+    fn impulse(&mut self, kick: f32) {
+        self.velocity = (self.velocity + kick).clamp(-12.0, 12.0);
+    }
+
+    fn step(&mut self, dt_s: f32, freq_hz: f32, zeta: f32, limit: f32) -> bool {
+        if self.value == 0.0 && self.velocity == 0.0 {
+            return false;
+        }
+        let omega = std::f32::consts::TAU * freq_hz;
+        let substeps = 2;
+        let h = dt_s / substeps as f32;
+        for _ in 0..substeps {
+            let accel = -(omega * omega) * self.value - 2.0 * zeta * omega * self.velocity;
+            self.velocity += accel * h;
+            self.value = (self.value + self.velocity * h).clamp(-limit, limit);
+        }
+        if self.value.abs() < 0.002 && self.velocity.abs() < 0.015 {
+            self.value = 0.0;
+            self.velocity = 0.0;
+            return false;
+        }
+        true
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SecondaryDynamics {
+    last_ms: Option<u64>,
+    squash: DampedAxis,
+    ear: DampedAxis,
+    tail: DampedAxis,
+}
+
+impl SecondaryDynamics {
+    pub(crate) fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    pub(crate) fn kick_land(&mut self, strength: f32) {
+        let s = strength.clamp(0.2, 1.5);
+        self.squash.impulse(4.4 * s);
+        self.ear.impulse(5.4 * s);
+        self.tail.impulse(-4.2 * s);
+    }
+
+    pub(crate) fn kick_takeoff(&mut self) {
+        self.squash.impulse(-3.4);
+        self.ear.impulse(-3.8);
+        self.tail.impulse(3.2);
+    }
+
+    pub(crate) fn kick_turn(&mut self, dir: f32) {
+        self.ear.impulse(3.4 * dir);
+        self.tail.impulse(-4.8 * dir);
+    }
+
+    pub(crate) fn kick_tap(&mut self) {
+        self.squash.impulse(2.6);
+        self.ear.impulse(3.2);
+    }
+
+    pub(crate) fn sample(
+        &mut self,
+        now_ms: u64,
+        blush: f32,
+        emote: Emote,
+    ) -> (SecondaryPose, bool) {
+        let dt_ms = self
+            .last_ms
+            .replace(now_ms)
+            .map_or(0, |prev| now_ms.saturating_sub(prev))
+            .min(32);
+        let dt_s = dt_ms as f32 / 1000.0;
+        let moving = if dt_s > 0.0 {
+            let a = self.squash.step(dt_s, 4.4, 0.52, 0.22);
+            let b = self.ear.step(dt_s, 3.6, 0.44, 0.85);
+            let c = self.tail.step(dt_s, 2.8, 0.42, 0.90);
+            a || b || c
+        } else {
+            self.squash.value != 0.0
+                || self.squash.velocity != 0.0
+                || self.ear.value != 0.0
+                || self.ear.velocity != 0.0
+                || self.tail.value != 0.0
+                || self.tail.velocity != 0.0
+        };
+        (
+            SecondaryPose {
+                squash: self.squash.value,
+                ear_bounce: self.ear.value,
+                tail_follow: self.tail.value,
+                blush: blush.clamp(0.0, 1.0),
+                emote,
+            },
+            moving,
+        )
+    }
+}
+
 /// Projected left/right headings in screen space, with the head leading the turn.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Turn {

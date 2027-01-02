@@ -108,6 +108,7 @@ pub struct PetConfig {
     pub reduced_motion: bool,
     pub on_battery: bool,
     pub modifier_override_enabled: bool,
+    pub direct_grab: bool,
     pub excluded_apps: Vec<String>,
     pub convention: PlatformConvention,
 }
@@ -124,6 +125,7 @@ impl Default for PetConfig {
             reduced_motion: false,
             on_battery: false,
             modifier_override_enabled: true,
+            direct_grab: false,
             excluded_apps: Vec::new(),
             convention: PlatformConvention::MacOs,
         }

@@ -491,13 +491,32 @@ impl Painter<'_> {
                     h * (0.772 + 0.047 * rig.wide),
                     Self::flat(ink.fade(alpha)),
                 ));
-                // One small reflection follows the pupil, dimming under the eyelid.
+                // Two soft catchlights give the eyes depth and dim smoothly under the eyelid.
                 shapes.push(self.ellipse(
                     pupil_x - w * 0.21,
-                    pupil_y - h * 0.26,
-                    w * 0.157,
-                    h * 0.168,
-                    Self::flat(Color::rgb(0xfff4dc).fade(alpha * open * 0.90)),
+                    pupil_y - h * 0.25,
+                    w * 0.175,
+                    h * 0.185,
+                    Self::flat(Color::rgb(0xfff6e2).fade(alpha * open * 0.94)),
+                ));
+                shapes.push(self.ellipse(
+                    pupil_x + w * 0.21,
+                    pupil_y + h * 0.22,
+                    w * 0.088,
+                    h * 0.092,
+                    Self::flat(Color::rgb(0xfff8ec).fade(alpha * open * 0.72)),
+                ));
+            }
+            let blush_alpha = ((if dark { 0.18 } else { 0.24 })
+                + 0.44 * rig.blush_boost.max(rig.happy.max(0.0) * 0.55))
+                * visibility;
+            if blush_alpha > 0.02 && self.design != PetLook::Snow {
+                shapes.push(self.ellipse(
+                    x + side * 0.044 * foreshorten,
+                    y + 0.056,
+                    0.032 * foreshorten,
+                    0.016,
+                    Self::flat(c.blush.fade(blush_alpha.min(0.75))),
                 ));
             }
             let pen = if dark { c.eyes } else { ink };
@@ -611,6 +630,50 @@ impl Painter<'_> {
                     Self::flat(nose),
                 ));
             }
+        }
+        match self.emote {
+            pet_core::Emote::Heart(t) if (0.0..=1.0).contains(&t) => {
+                let fade = (t * PI).sin().max(0.0);
+                let lift = -0.145 - 0.055 * t;
+                let hx = 0.095 + 0.018 * (t * TAU).sin();
+                let s = 0.024 * (0.75 + 0.35 * fade);
+                let heart = Self::flat(Color::rgb(0xf26f82).fade(0.88 * fade));
+                shapes.push(self.ellipse(hx - s * 0.52, lift, s * 0.58, s * 0.56, heart));
+                shapes.push(self.ellipse(hx + s * 0.52, lift, s * 0.58, s * 0.56, heart));
+                shapes.push(self.curve(
+                    (hx - s * 1.02, lift + s * 0.20),
+                    &[
+                        [hx - s * 0.52, lift + s * 0.86, hx, lift + s * 1.24],
+                        [
+                            hx + s * 0.52,
+                            lift + s * 0.86,
+                            hx + s * 1.02,
+                            lift + s * 0.20,
+                        ],
+                    ],
+                    heart,
+                ));
+            }
+            pet_core::Emote::SleepZ(t) if (0.0..=1.0).contains(&t) => {
+                let fade = (t * PI).sin().max(0.0);
+                let zx = 0.09 + 0.02 * t;
+                let zy = -0.135 - 0.055 * t;
+                let sz = 0.022;
+                let ink_z = self.line(
+                    c.outline.mix(Color::rgb(0x7c8aa6), 0.55).fade(0.72 * fade),
+                    0.0085,
+                );
+                shapes.push(self.polyline(
+                    &[
+                        (zx - sz, zy - sz),
+                        (zx + sz, zy - sz),
+                        (zx - sz, zy + sz),
+                        (zx + sz, zy + sz),
+                    ],
+                    ink_z,
+                ));
+            }
+            _ => {}
         }
         self.add(
             PartKind::FaceOverlay,

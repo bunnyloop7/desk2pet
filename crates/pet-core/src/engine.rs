@@ -386,6 +386,7 @@ pub struct PetEngine {
     position: Point,
     facing: Facing,
     tracking: crate::tracking::Tracking,
+    secondary: crate::tracking::SecondaryDynamics,
     action: ActionKind,
     priority: InterruptPriority,
     started_ms: u64,
@@ -450,6 +451,7 @@ impl PetEngine {
             position: Point::default(),
             facing: Facing::Right,
             tracking: Default::default(),
+            secondary: Default::default(),
             action: ActionKind::Stand,
             priority: InterruptPriority::Autonomous,
             started_ms: 0,
@@ -560,6 +562,7 @@ impl PetEngine {
             self.variation = MotionVariant::Regular;
             self.shown.variation = MotionVariant::Regular;
             self.blend_from = None;
+            self.secondary.reset();
         }
         let interrupted_grab =
             self.config.species != config.species && (self.hold.is_some() || self.press.is_some());
@@ -910,6 +913,15 @@ impl PetEngine {
         if step.action.is_stride_locked() && !self.action.is_stride_locked() {
             self.stride_phase = 0.0;
         }
+        if !self.config.reduced_motion {
+            match step.action {
+                ActionKind::Jump => self.secondary.kick_takeoff(),
+                ActionKind::Land => self.secondary.kick_land(1.0),
+                ActionKind::Splat => self.secondary.kick_land(1.4),
+                ActionKind::PawTap => self.secondary.kick_tap(),
+                _ => {}
+            }
+        }
         self.action = step.action;
         self.priority = step.priority;
         self.started_ms = self.now_ms;
@@ -957,10 +969,19 @@ impl PetEngine {
     }
 
     fn face(&mut self, x: f32) {
-        if x > self.position.x + 0.5 {
-            self.facing = Facing::Right;
+        let next = if x > self.position.x + 0.5 {
+            Some(Facing::Right)
         } else if x < self.position.x - 0.5 {
-            self.facing = Facing::Left;
+            Some(Facing::Left)
+        } else {
+            None
+        };
+        if let Some(next) = next {
+            if next != self.facing && !self.config.reduced_motion && !self.action.is_rest() {
+                let dir = if next == Facing::Right { 1.0 } else { -1.0 };
+                self.secondary.kick_turn(dir);
+            }
+            self.facing = next;
         }
     }
 
@@ -1022,6 +1043,41 @@ impl PetEngine {
             to: Some(to),
             arc_px: 0.0,
         }
+    }
+
+    fn surface_approach_factor(&self, pos: Point) -> f32 {
+        let floor = self.area_at(pos).bottom();
+        let mut best = (floor - pos.y).abs();
+        for s in self.surfaces.iter() {
+            match s.kind {
+                SurfaceKind::WindowTop | SurfaceKind::TaskbarOrDock => {
+                    if (s.span_start - 16.0..=s.span_end + 16.0).contains(&pos.x) {
+                        let dy = s.anchor_coord - pos.y;
+                        if (-24.0..=64.0).contains(&dy) {
+                            best = best.min(dy.abs());
+                        }
+                    }
+                }
+                SurfaceKind::WindowLeft | SurfaceKind::WindowRight => {
+                    if (s.span_start..=s.span_end).contains(&pos.y) {
+                        let dx = (s.anchor_coord - pos.x).abs();
+                        if dx <= 44.0 {
+                            best = best.min(dx);
+                        }
+                    }
+                }
+                SurfaceKind::WindowBottom => {
+                    if (s.span_start..=s.span_end).contains(&pos.x) {
+                        let dy = (pos.y - self.config.size_px * 0.85 - s.anchor_coord).abs();
+                        if dy <= 44.0 {
+                            best = best.min(dy);
+                        }
+                    }
+                }
+                SurfaceKind::ScreenEdge => {}
+            }
+        }
+        (1.0 - ((best - 10.0).max(0.0) / 54.0)).clamp(0.0, 1.0)
     }
 
     fn surface_below(&self, from: Point) -> (Point, Option<u64>) {
@@ -1665,6 +1721,7 @@ impl PetEngine {
             over_pet: over && !sampled,
             modifier_down: input.shift_down,
             modifier_override_enabled: self.config.modifier_override_enabled,
+            direct_grab: self.config.direct_grab,
             touching_pet: self.press.is_some() || self.hold.is_some(),
             hidden: false,
             topology_changed,
@@ -1797,6 +1854,14 @@ impl PetEngine {
     }
 
     fn apply_hold(&mut self, input: &PetInput) {
+        let preview_pos = self.hold.as_ref().map(|h| {
+            let pose = h.physics.pose();
+            Point::new(
+                pose.position.x + (input.cursor.x - self.cursor.x),
+                pose.position.y + (input.cursor.y - self.cursor.y),
+            )
+        });
+        let approach = preview_pos.map_or(0.0, |pos| self.surface_approach_factor(pos));
         let Some(hold) = self.hold.as_mut() else {
             return;
         };
@@ -1805,6 +1870,7 @@ impl PetEngine {
             self.release(input.input_lost || !up);
             return;
         }
+        hold.physics.set_approach_ledge(approach);
         let pose = hold.physics.update(self.now_ms, input.cursor);
         let zone = hold.physics.zone();
         let held_ms = hold.physics.held_ms();
@@ -2512,6 +2578,8 @@ impl PetEngine {
         let weight = angle.sin().powi(2);
         overlay.active = true;
         overlay.blink_amount = (1.5 * weight).min(1.);
+        overlay.secondary.blush = (0.35 + 0.65 * weight).min(1.0);
+        overlay.secondary.emote = crate::Emote::Heart(t);
         match self.config.species {
             crate::PetSpecies::Cat => {
                 overlay.head_yaw = -0.85 * weight;
@@ -2713,7 +2781,31 @@ impl PetEngine {
             })
         });
         overlay.support_lag = self.balance(0.0, 0.0);
-        let moving = self.track_pose(&mut overlay) || overlay.support_lag != Point::default();
+        let secondary_moving =
+            if self.hidden || self.settle_until_ms.is_some() || self.config.reduced_motion {
+                self.secondary.reset();
+                false
+            } else {
+                let mut blush = overlay.secondary.blush;
+                let mut emote = overlay.secondary.emote;
+                if self.action == ActionKind::HoldBottom {
+                    blush = blush.max(0.65);
+                    if let Some(hold) = &self.hold {
+                        let ms = hold.physics.held_ms();
+                        if ms >= 400 && !hold.asleep {
+                            emote = crate::Emote::Heart(((ms - 400) % 1_600) as f32 / 1_600.0);
+                        }
+                    }
+                } else if self.asleep() && overlay.active && matches!(emote, crate::Emote::None) {
+                    emote = crate::Emote::SleepZ(phase);
+                }
+                let (secondary, sec_moving) = self.secondary.sample(self.now_ms, blush, emote);
+                overlay.secondary = secondary;
+                sec_moving
+            };
+        let moving = self.track_pose(&mut overlay)
+            || overlay.support_lag != Point::default()
+            || secondary_moving;
         let next_wake_ms = self.next_wake(blend.is_some() || moving, &overlay);
         self.shown = KeyPose {
             action: self.action,

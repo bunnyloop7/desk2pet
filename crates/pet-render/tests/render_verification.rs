@@ -75,6 +75,7 @@ fn held(action: ActionKind, stretch: f32) -> StepOutput {
         stretch,
         width_ratio: 1.0 / stretch.sqrt(),
         limb_lag: 0.0,
+        ..HoldPose::default()
     });
     out
 }
@@ -203,13 +204,27 @@ fn armpit_stretch_preserves_volume() {
 
 #[test]
 fn holding_hands_wrap_the_torso_in_two_layers() {
-    for action in &HOLDS[1..] {
+    let mut front_shapes = Vec::new();
+    for action in &HOLDS {
         let built = frame(&held(*action, 1.3));
         let back = part(&built, PartKind::BackHand);
         let front = part(&built, PartKind::FrontHand);
         let torso = part(&built, PartKind::Torso);
-        assert!(back.alpha > 0.9 && front.alpha > 0.9);
-        assert!(back.z_index < torso.z_index && torso.z_index < front.z_index);
+        assert!(back.alpha > 0.9 && front.alpha > 0.9, "{action:?}");
+        assert!(
+            back.z_index < torso.z_index && torso.z_index < front.z_index,
+            "{action:?}"
+        );
+        front_shapes.push(front.shapes.clone());
+    }
+    for i in 0..front_shapes.len() {
+        for j in i + 1..front_shapes.len() {
+            assert_ne!(
+                front_shapes[i], front_shapes[j],
+                "{:?} vs {:?}",
+                HOLDS[i], HOLDS[j]
+            );
+        }
     }
     let standing = frame(&step(ActionKind::Stand, 0.0));
     assert!(standing.parts.iter().all(|p| p.kind != PartKind::FrontHand));

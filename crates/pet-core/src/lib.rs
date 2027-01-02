@@ -8,7 +8,7 @@ pub mod lure;
 pub mod physics;
 mod tracking;
 mod variation;
-pub use tracking::{TrackingPose, Turn};
+pub use tracking::{Emote, SecondaryPose, TrackingPose, Turn};
 pub use variation::MotionVariant;
 pub mod windows;
 
